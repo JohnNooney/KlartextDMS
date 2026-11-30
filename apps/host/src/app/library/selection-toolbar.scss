@@ -1,0 +1,76 @@
+@use 'tokens' as kt;
+
+// The component's children join the library toolbar's own flex row.
+:host {
+  display: contents;
+}
+
+.sel-exit {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: kt.$kt-text-muted;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+
+  &:hover {
+    background: kt.$kt-fill;
+    color: kt.$kt-text;
+  }
+}
+
+.sel-count {
+  font-size: kt.$kt-text-xl;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.sel-helpers {
+  display: inline-flex;
+  align-items: center;
+  gap: kt.$kt-space-3;
+
+  .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: kt.$kt-text-sm;
+    color: kt.$kt-accent;
+    white-space: nowrap;
+
+    &:hover {
+      text-decoration: underline;
+    }
+
+    &:disabled {
+      color: kt.$kt-text-muted;
+      text-decoration: none;
+      cursor: default;
+      opacity: 0.5;
+    }
+  }
+}
+
+.sel-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: kt.$kt-space-2;
+}
+
+@media (max-width: 768px) {
+  // Phones move the bulk actions to the bottom bar — count + helpers + Done
+  // are all the header has room for.
+  .sel-actions {
+    display: none;
+  }
+
+  .sel-count {
+    order: 3;
+    flex-basis: 100%;
+  }
+}

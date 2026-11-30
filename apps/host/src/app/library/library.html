@@ -17,6 +17,10 @@
   </aside>
   <div class="browse-main">
   <header class="library-toolbar">
+    @if (proto.morphsToolbar()) {
+      <!-- PROTOTYPE (issue #176): variant A's selection header swaps in. -->
+      <app-selection-toolbar />
+    } @else {
     @if (backTarget() !== undefined) {
       <!-- ‹ up a level — the mobile-only counterpart of the hidden sidebar
            tree (issue #55); same contract as the reader's back button. -->
@@ -82,6 +86,11 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15.5V4.5M7.5 9 12 4.5 16.5 9M4.5 14.5v3A2.5 2.5 0 0 0 7 20h10a2.5 2.5 0 0 0 2.5-2.5v-3"/></svg>
         <span class="btn-upload-label">Upload</span>
       </button>
+      <!-- PROTOTYPE (issue #176): variant A's desktop entry — hidden on
+           phones, which reach the mode through the ⋯ menu below. -->
+      @if (proto.selectButton()) {
+        <button type="button" class="btn btn-secondary btn-select" (click)="proto.enter()">Select</button>
+      }
       <!-- The + affordance (mobile only) opens the add menu — the toolbar's
            two creation verbs in one place (issue #59). -->
       <span class="add-wrap">
@@ -135,10 +144,25 @@
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></svg>
               <span>{{ batchBusy() ? 'Re-analyzing documents' : 'Re-analyze documents' }}</span>
             </button>
+            <!-- PROTOTYPE (issue #176): the ⋯ entry to the mode — A's phone
+                 entry, C's only entry; B has none. -->
+            @if (proto.menuEntry()) {
+              <button
+                type="button"
+                class="menu-item"
+                role="menuitem"
+                [disabled]="proto.selectable().length === 0"
+                (click)="pickSelect()"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m9 12.2 2.2 2.2L15.8 9"/></svg>
+                <span>Select documents</span>
+              </button>
+            }
           </div>
         }
       </span>
     </div>
+    }
   </header>
 
   <app-batch-progress-strip
@@ -187,55 +211,16 @@
         </button>
       </div>
     } @else {
-      <p class="meta-line">
-        {{ describeContents(store.deepDocumentCount(), 0) }}
-        <!-- The Outdated Extraction nudge (issue #159) — desktop and phone
-             phrase it differently; only one renders per breakpoint. -->
-        @if (outdatedCount(); as outdated) {
-          <span class="nudge nudge-wide" data-testid="nudge-wide">
-            · {{ outdated }} {{ outdated === 1 ? 'uses' : 'use' }} an earlier analysis format —
-            <button type="button" class="link" (click)="openReanalyze()">Re-analyze</button>
-          </span>
-          <span class="nudge nudge-narrow" data-testid="nudge-narrow">
-            · <button type="button" class="link" (click)="openReanalyze()">Re-analyze {{ outdated }} outdated</button>
-          </span>
-        }
-      </p>
-      @if (store.deepDocumentCount() > 0) {
-        <app-attention-panel
-          [groups]="attention().groups"
-          [done]="attention().done"
-          [reading]="reading()"
-          (itemOpened)="openAttentionItem($event)"
-          (reminderRequested)="reminders.open($event.documentId, $event.id)"
-          (doneToggled)="toggleDone($event.item, $event.done)"
-        />
-      }
-      <div class="grid">
-        @for (folder of store.visibleFolders(); track folder.id) {
-          <app-folder-tile
-            [folder]="folder"
-            [documentCount]="store.folderNode(folder.id)?.deepDocumentCount ?? 0"
-            [deleteFailed]="store.failedFolderDeletes().has(folder.id)"
-            (opened)="openFolder(folder.id)"
-            (action)="onFolderAction(folder, $event)"
-            (itemDropped)="onItemDropped($event, folder.id)"
-          />
-        }
-        @for (doc of store.visible()!; track doc.id) {
-          <app-document-tile
-            [doc]="doc"
-            [progress]="store.progress().get(doc.id) ?? null"
-            [canRetry]="store.canRetryUpload(doc.id)"
-            [deleteFailed]="store.failedDeletes().has(doc.id)"
-            [extractionJob]="store.extractionJobs().get(doc.id) ?? null"
-            [hasExtraction]="store.extractionsByDocId().has(doc.id)"
-            (opened)="store.open(doc.id)"
-            (action)="onTileAction(doc, $event)"
-            (dropped)="onTileDropped(doc, $event)"
-          />
-        }
-      </div>
+      <!-- PROTOTYPE (issue #176): the populated branch — meta line, attention
+           panel and the tile grid — renders through the selection-mode
+           prototype instead. -->
+      <app-selection-prototype
+        (tileAction)="onTileAction($event.doc, $event.action)"
+        (tileDropped)="onTileDropped($event.doc, $event.files)"
+        (itemDropped)="onItemDropped($event.item, $event.targetId)"
+        (folderAction)="onFolderAction($event.folder, $event.action)"
+        (reanalyzeRequested)="openReanalyze()"
+      />
     }
   </div>
   </div>

@@ -1,0 +1,323 @@
+<!-- PROTOTYPE (issue #176): the populated library grid wearing one of three
+     selection-mode takes (?variant=A|B|C). Behavioral reference only. -->
+<div class="sel-body" [class.has-rail]="sel.railOpen()">
+  <div class="sel-scroll" [class.bar-open]="sel.barOpen()">
+    <p class="meta-line">
+      {{ describeContents(store.deepDocumentCount(), 0) }}
+      @if (outdatedNudge(); as outdated) {
+        <span class="nudge nudge-wide" data-testid="nudge-wide">
+          · {{ outdated }} {{ outdated === 1 ? 'uses' : 'use' }} an earlier analysis format —
+          <button type="button" class="link" (click)="reanalyzeRequested.emit()">Re-analyze</button>
+        </span>
+        <span class="nudge nudge-narrow" data-testid="nudge-narrow">
+          · <button type="button" class="link" (click)="reanalyzeRequested.emit()">Re-analyze {{ outdated }} outdated</button>
+        </span>
+      }
+    </p>
+    @if (store.deepDocumentCount() > 0) {
+      <app-attention-panel
+        [groups]="attention().groups"
+        [done]="attention().done"
+        [reading]="reading()"
+        (itemOpened)="openAttentionItem($event)"
+        (reminderRequested)="reminders.open($event.documentId, $event.id)"
+        (doneToggled)="toggleDone($event.item, $event.done)"
+      />
+    }
+    <div class="grid sel-grid" [class.is-selecting]="sel.modal()">
+      @for (folder of store.visibleFolders(); track folder.id) {
+        <app-folder-tile
+          [folder]="folder"
+          [documentCount]="store.folderNode(folder.id)?.deepDocumentCount ?? 0"
+          [deleteFailed]="store.failedFolderDeletes().has(folder.id)"
+          (opened)="openDocument.openFolder(folder.id)"
+          (action)="folderAction.emit({ folder: folder, action: $event })"
+          (itemDropped)="itemDropped.emit({ item: $event, targetId: folder.id })"
+        />
+      }
+      @for (doc of store.visible()!; track doc.id) {
+        <div
+          class="sel-tile"
+          [class.is-on]="sel.isPicked(doc.id)"
+          (dragstart)="onDragStart($event)"
+        >
+          <app-document-tile
+            [doc]="doc"
+            [progress]="store.progress().get(doc.id) ?? null"
+            [canRetry]="store.canRetryUpload(doc.id)"
+            [deleteFailed]="store.failedDeletes().has(doc.id)"
+            [extractionJob]="store.extractionJobs().get(doc.id) ?? null"
+            [hasExtraction]="store.extractionsByDocId().has(doc.id)"
+            (opened)="onOpened(doc)"
+            (action)="tileAction.emit({ doc: doc, action: $event })"
+            (dropped)="tileDropped.emit({ doc: doc, files: $event })"
+          />
+          @if (sel.checkable(doc)) {
+            <button
+              type="button"
+              class="sel-check"
+              [class.is-on]="sel.isPicked(doc.id)"
+              [attr.aria-pressed]="sel.isPicked(doc.id)"
+              [attr.aria-label]="(sel.isPicked(doc.id) ? 'Deselect ' : 'Select ') + doc.title"
+              (click)="onCheck(doc, $event)"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle class="sel-check-ring" cx="12" cy="12" r="10" stroke-width="1.6" />
+                <path class="sel-check-mark" d="m7.6 12.4 3 3 5.8-6.8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          }
+        </div>
+      }
+    </div>
+  </div>
+
+  <!-- Variant C: the hand-picked set stays visible in a rail; phones get a
+       bottom sheet collapsed behind its tab. -->
+  @if (sel.railOpen()) {
+    <aside class="sel-rail" [class.is-open]="sel.railExpanded()" aria-label="Selection">
+      <button
+        type="button"
+        class="sel-rail-tab"
+        (click)="sel.railExpanded.set(!sel.railExpanded())"
+        [attr.aria-expanded]="sel.railExpanded()"
+      >
+        Selection · {{ sel.count() }}
+        <svg class="chev" [class.is-open]="sel.railExpanded()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+      </button>
+      <div class="sel-rail-body">
+        <header class="sel-rail-head">
+          <strong>{{ sel.count() }} selected</strong>
+          <button type="button" class="link" (click)="sel.exit()">Done</button>
+        </header>
+        <p class="sel-rail-helpers">
+          <button type="button" class="link" (click)="sel.selectAll()">Select all</button>
+          ·
+          <button type="button" class="link" [disabled]="sel.outdated().length === 0" (click)="sel.selectOutdated()">Select outdated</button>
+        </p>
+        @if (sel.count() === 0) {
+          <p class="sel-rail-empty">Tap documents to add them.</p>
+        }
+        <ul class="sel-rail-list">
+          @for (doc of sel.selectedDocs(); track doc.id) {
+            <li>
+              <span class="sel-rail-title" lang="de">{{ doc.title }}</span>
+              <button
+                type="button"
+                class="sel-rail-x"
+                (click)="sel.toggle(doc)"
+                [attr.aria-label]="'Remove ' + doc.title"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
+              </button>
+            </li>
+          }
+        </ul>
+        <footer class="sel-rail-foot">
+          <button
+            type="button"
+            class="btn btn-primary"
+            [disabled]="sel.count() === 0 || batchBusy()"
+            (click)="sel.dialog.set('reanalyze')"
+          >Re-analyze</button>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            [disabled]="sel.count() === 0"
+            (click)="sel.dialog.set('move')"
+          >Move</button>
+          <button
+            type="button"
+            class="btn btn-danger"
+            [disabled]="sel.count() === 0"
+            (click)="sel.dialog.set('delete')"
+          >Delete</button>
+        </footer>
+      </div>
+    </aside>
+  }
+</div>
+
+<!-- The bottom action bar: B's whole surface (whenever a pick exists) and
+     A's phone-only action row (CSS hides it on desktop). -->
+@if (sel.barOpen()) {
+  <div
+    class="sel-bar"
+    [class.for-a]="sel.variant() === 'A'"
+    [class.for-b]="sel.variant() === 'B'"
+    role="toolbar"
+    aria-label="Selection actions"
+  >
+    @if (sel.variant() === 'B') {
+      <span class="sel-bar-count">{{ sel.count() }} selected</span>
+      <span class="sel-bar-helpers">
+        <button type="button" class="link" (click)="sel.selectAll()">Select all</button>
+        <button type="button" class="link" [disabled]="sel.outdated().length === 0" (click)="sel.selectOutdated()">Select outdated</button>
+      </span>
+    }
+    <button
+      type="button"
+      class="btn btn-primary"
+      [disabled]="sel.count() === 0 || batchBusy()"
+      (click)="sel.dialog.set('reanalyze')"
+    >Re-analyze</button>
+    <button
+      type="button"
+      class="btn btn-secondary"
+      [disabled]="sel.count() === 0"
+      (click)="sel.dialog.set('move')"
+    >Move</button>
+    <button
+      type="button"
+      class="btn btn-danger"
+      [disabled]="sel.count() === 0"
+      (click)="sel.dialog.set('delete')"
+    >Delete</button>
+    @if (sel.variant() === 'B') {
+      <button type="button" class="sel-bar-clear" (click)="sel.clear()" aria-label="Clear selection">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
+      </button>
+    }
+  </div>
+}
+
+<!-- Bulk-action confirmations (stubbed — a toast reports what would happen). -->
+@if (sel.dialog() === 'reanalyze') {
+  <div
+    class="dialog batch"
+    appModalSurface
+    #surface="appModalSurface"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="sel-reanalyze-title"
+    (closeRequested)="sel.dialog.set(null)"
+  >
+    <header class="dialog-head">
+      <h2 id="sel-reanalyze-title">Re-analyze documents</h2>
+      <button type="button" class="close-btn" (click)="surface.requestClose()" aria-label="Close">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
+      </button>
+    </header>
+
+    <p class="dialog-body">
+      {{ documentCount(sel.selectedDocs().length) }} hand-picked in this view.
+      Klartext reads each one again with the current analysis.
+    </p>
+
+    @if (sel.excludedCount(); as excluded) {
+      <p class="dialog-body">
+        {{ excluded === 1 ? 'One selected document can' : excluded + ' selected documents can' }}'t
+        be re-analyzed — never analyzed or analysis already running — and won't be included.
+      </p>
+    }
+
+    @if (sel.selectedEligible().length) {
+      <div class="list">
+        <button type="button" class="list-toggle" [attr.aria-expanded]="listOpen()" (click)="listOpen.set(!listOpen())">
+          <svg class="chev" [class.is-open]="listOpen()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          {{ listOpen() ? 'Hide' : 'Show' }} {{ documentCount(sel.selectedEligible().length) }}
+        </button>
+        @if (listOpen()) {
+          <ul class="list-rows">
+            @for (doc of sel.selectedEligible(); track doc.id) {
+              <li>
+                <span class="list-title" lang="de">{{ doc.title }}</span>
+                @if (doneCount(doc); as done) {
+                  <span class="chip chip-done">{{ done }} done</span>
+                }
+              </li>
+            }
+          </ul>
+        }
+      </div>
+    }
+
+    @if (sel.withDone(); as n) {
+      <p class="warn">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.8 2.9 19.5h18.2z"/><path d="M12 10v4"/><path d="M12 16.9v.2"/></svg>
+        <span>{{ n === 1 ? '1 of these documents has' : n + ' of these documents have' }} items marked Done. Re-analyzing can bring them back as not done, and a reminder you add again may duplicate one already in your calendar.</span>
+      </p>
+    }
+
+    @if (sel.selectedEligible().length > sel.largeBatch) {
+      <p class="quota">This is a large batch — {{ sel.selectedEligible().length }} documents can take several minutes and use a lot of your AI analysis. You can keep working meanwhile.</p>
+    }
+
+    <footer class="dialog-foot">
+      <button type="button" class="btn btn-secondary" (click)="surface.requestClose()">Cancel</button>
+      <button type="button" class="btn btn-primary" [disabled]="sel.selectedEligible().length === 0" (click)="confirmReanalyze()" autofocus>
+        @if (sel.selectedEligible().length) {
+          Re-analyze {{ documentCount(sel.selectedEligible().length) }}
+        } @else {
+          Nothing to re-analyze
+        }
+      </button>
+    </footer>
+  </div>
+}
+
+@if (sel.dialog() === 'move') {
+  <app-move-dialog
+    [label]="moveLabel()"
+    [tree]="store.tree()"
+    [current]="openDocument.folderId()"
+    (moved)="confirmMove($event)"
+    (closed)="sel.dialog.set(null)"
+  />
+}
+
+@if (sel.dialog() === 'delete') {
+  <div
+    class="dialog"
+    appModalSurface
+    #surface="appModalSurface"
+    role="alertdialog"
+    aria-modal="true"
+    aria-labelledby="sel-delete-title"
+    aria-describedby="sel-delete-body"
+    (closeRequested)="sel.dialog.set(null)"
+  >
+    <header class="dialog-head">
+      <h2 id="sel-delete-title">Delete documents</h2>
+      <button type="button" class="close-btn" (click)="surface.requestClose()" aria-label="Close">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
+      </button>
+    </header>
+
+    <p class="dialog-body" id="sel-delete-body">
+      Delete {{ documentCount(sel.selectedDocs().length) }}? This permanently removes the PDFs
+      and their plain-English summaries.
+    </p>
+
+    <div class="list">
+      <button type="button" class="list-toggle" [attr.aria-expanded]="deleteListOpen()" (click)="deleteListOpen.set(!deleteListOpen())">
+        <svg class="chev" [class.is-open]="deleteListOpen()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        {{ deleteListOpen() ? 'Hide' : 'Show' }} {{ documentCount(sel.selectedDocs().length) }}
+      </button>
+      @if (deleteListOpen()) {
+        <ul class="list-rows">
+          @for (doc of sel.selectedDocs(); track doc.id) {
+            <li><span class="list-title" lang="de">{{ doc.title }}</span></li>
+          }
+        </ul>
+      }
+    </div>
+
+    <footer class="dialog-foot">
+      <button type="button" class="btn btn-secondary" (click)="surface.requestClose()">Cancel</button>
+      <button type="button" class="btn btn-danger" (click)="confirmDelete()">Delete {{ documentCount(sel.selectedDocs().length) }}</button>
+    </footer>
+  </div>
+}
+
+<!-- The variant switcher — obviously chrome, not part of the design. -->
+@if (devMode) {
+  <div class="proto-switcher">
+    <button type="button" (click)="cycle(-1)" aria-label="Previous variant">‹</button>
+    <span class="proto-switcher-label">
+      <span class="proto-switcher-tag">prototype</span>
+      {{ sel.variant() }} · {{ sel.variantName() }}
+    </span>
+    <button type="button" (click)="cycle(1)" aria-label="Next variant">›</button>
+  </div>
+}

@@ -1,0 +1,446 @@
+@use 'tokens' as kt;
+
+// PROTOTYPE (issue #176) — global styles (ViewEncapsulation.None) for the
+// three selection-mode variants; every selector stays under .sel-*/.proto-*.
+
+// The meta line's pieces, copied from library.scss — the prototype replaces
+// the populated branch and re-renders them.
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: kt.$kt-accent;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:disabled {
+    color: kt.$kt-text-muted;
+    text-decoration: none;
+    cursor: default;
+    opacity: 0.5;
+  }
+}
+
+.nudge-narrow {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .nudge-wide {
+    display: none;
+  }
+
+  .nudge-narrow {
+    display: inline;
+  }
+}
+
+// A's desktop toolbar entry — phones reach the mode through the ⋯ menu.
+@media (max-width: 768px) {
+  .btn-select {
+    display: none;
+  }
+}
+
+// ---------- Layout: grid scroll area + C's rail ----------
+
+.sel-body {
+  display: flex;
+  align-items: flex-start;
+  gap: kt.$kt-space-3;
+}
+
+.sel-scroll {
+  flex: 1;
+  min-width: 0;
+
+  &.bar-open {
+    padding-bottom: 84px;
+  }
+}
+
+// ---------- Tiles ----------
+
+.sel-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+
+  > app-document-tile {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+// The pick reads as accent tint + ring on the whole tile.
+.sel-tile.is-on > app-document-tile {
+  background: kt.$kt-accent-tint;
+  border-color: kt.$kt-accent;
+}
+
+// Explicit modes suspend the tile ⋯ affordance (#160).
+.sel-grid.is-selecting .sel-tile .tile-more {
+  display: none;
+}
+
+.sel-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.sel-check-ring {
+  fill: kt.$kt-bg;
+  stroke: kt.$kt-text-muted;
+}
+
+.sel-check-mark {
+  stroke: transparent;
+}
+
+.sel-check.is-on .sel-check-ring {
+  fill: kt.$kt-accent;
+  stroke: kt.$kt-accent;
+}
+
+.sel-check.is-on .sel-check-mark {
+  stroke: #fff;
+}
+
+// Variant B: ambient checks — hover-revealed on pointer devices, faint on
+// touch; once any pick exists they all stay out so more can be added.
+.sel-grid:not(.is-selecting) .sel-check {
+  opacity: 0;
+}
+
+.sel-grid:not(.is-selecting) .sel-tile:hover .sel-check,
+.sel-grid:not(.is-selecting) .sel-tile:focus-within .sel-check,
+.sel-grid:not(.is-selecting) .sel-check.is-on {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .sel-grid:not(.is-selecting) .sel-check {
+    opacity: 0.6;
+  }
+
+  .sel-grid:not(.is-selecting) .sel-check.is-on {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 768px) {
+  // Rows, not cards: the check becomes the row's leading slot.
+  .sel-tile {
+    flex-direction: row;
+    align-items: center;
+    gap: kt.$kt-space-2;
+  }
+
+  .sel-check {
+    position: static;
+    flex-shrink: 0;
+  }
+}
+
+// ---------- The bottom action bar (B always; A's phone row) ----------
+
+.sel-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 68px;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: kt.$kt-space-2;
+  padding: kt.$kt-space-2 kt.$kt-space-3;
+  border-radius: 999px;
+  background: kt.$kt-bg;
+  box-shadow: kt.$kt-shadow-popover;
+  white-space: nowrap;
+}
+
+.sel-bar-count {
+  font-size: kt.$kt-text-sm;
+  font-weight: 600;
+  margin: 0 kt.$kt-space-1 0 kt.$kt-space-2;
+}
+
+.sel-bar-helpers {
+  display: inline-flex;
+  gap: kt.$kt-space-3;
+  margin-right: kt.$kt-space-1;
+
+  .link {
+    font-size: kt.$kt-text-sm;
+    white-space: nowrap;
+  }
+}
+
+.sel-bar-clear {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: kt.$kt-text-muted;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+
+  &:hover {
+    background: kt.$kt-fill;
+    color: kt.$kt-text;
+  }
+}
+
+// A keeps its actions in the morphed header on desktop — the bar is the
+// phone-only placement.
+@media (min-width: 769px) {
+  .sel-bar.for-a {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .sel-bar {
+    left: kt.$kt-space-3;
+    right: kt.$kt-space-3;
+    transform: none;
+    justify-content: center;
+    flex-wrap: wrap;
+    border-radius: kt.$kt-radius-lg;
+    row-gap: kt.$kt-space-1;
+  }
+}
+
+// ---------- C's rail ----------
+
+.sel-rail {
+  position: sticky;
+  top: 0;
+  flex-shrink: 0;
+  width: 240px;
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid kt.$kt-border;
+  border-radius: kt.$kt-radius-lg;
+  background: kt.$kt-bg;
+  box-shadow: kt.$kt-shadow-raised;
+  overflow: hidden;
+}
+
+.sel-rail-tab {
+  display: none;
+}
+
+.sel-rail-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sel-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: kt.$kt-space-3 kt.$kt-space-3 0;
+
+  strong {
+    font-size: kt.$kt-text-sm;
+  }
+
+  .link {
+    font-size: kt.$kt-text-sm;
+  }
+}
+
+.sel-rail-helpers {
+  margin: kt.$kt-space-1 0 0;
+  padding: 0 kt.$kt-space-3;
+  font-size: kt.$kt-text-xs;
+  color: kt.$kt-text-muted;
+  display: flex;
+  gap: kt.$kt-space-2;
+  align-items: center;
+
+  .link {
+    font-size: kt.$kt-text-xs;
+  }
+}
+
+.sel-rail-empty {
+  margin: 0;
+  padding: kt.$kt-space-4 kt.$kt-space-3;
+  font-size: kt.$kt-text-sm;
+  color: kt.$kt-text-muted;
+}
+
+.sel-rail-list {
+  list-style: none;
+  margin: kt.$kt-space-2 0 0;
+  padding: 0;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: kt.$kt-space-2;
+    padding: 6px kt.$kt-space-3;
+    font-size: kt.$kt-text-sm;
+  }
+
+  li + li {
+    border-top: 1px solid kt.$kt-border;
+  }
+}
+
+.sel-rail-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sel-rail-x {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: kt.$kt-text-muted;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+
+  &:hover {
+    background: kt.$kt-fill;
+    color: kt.$kt-text;
+  }
+}
+
+.sel-rail-foot {
+  display: flex;
+  flex-direction: column;
+  gap: kt.$kt-space-2;
+  padding: kt.$kt-space-3;
+  border-top: 1px solid kt.$kt-border;
+
+  .btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 768px) {
+  // The rail becomes a bottom sheet collapsed behind its tab.
+  .sel-rail {
+    position: fixed;
+    left: kt.$kt-space-3;
+    right: kt.$kt-space-3;
+    bottom: 60px;
+    top: auto;
+    width: auto;
+    max-height: 55dvh;
+    z-index: 40;
+  }
+
+  .sel-rail-tab {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: kt.$kt-space-2;
+    width: 100%;
+    min-height: kt.$kt-touch-target;
+    padding: 0 kt.$kt-space-3;
+    border: 0;
+    background: kt.$kt-surface;
+    font: inherit;
+    font-size: kt.$kt-text-sm;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .sel-rail-body {
+    display: none;
+  }
+
+  .sel-rail.is-open .sel-rail-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+}
+
+// ---------- The variant switcher — chrome, not the design ----------
+
+.proto-switcher {
+  position: fixed;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: kt.$kt-space-2;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: #1c1c1e;
+  color: #fff;
+  box-shadow: kt.$kt-shadow-popover;
+  font-size: kt.$kt-text-sm;
+
+  button {
+    width: 30px;
+    height: 30px;
+    border: 0;
+    padding: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: inherit;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.15);
+    }
+  }
+}
+
+.proto-switcher-label {
+  display: inline-flex;
+  align-items: center;
+  gap: kt.$kt-space-2;
+  white-space: nowrap;
+}
+
+.proto-switcher-tag {
+  font-size: kt.$kt-text-xs;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+}

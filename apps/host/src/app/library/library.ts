@@ -18,17 +18,18 @@ import { PageFocus } from '../page-focus';
 import { Reader } from '../reader/reader';
 import { ReminderDialog } from '../reminders/reminder-dialog';
 import { Reminders } from '../reminders/reminders';
-import { AttentionPanel } from './attention-panel';
 import { BatchProgressStrip } from './batch-progress-strip';
 import { BatchReanalysisDialog } from './batch-reanalysis-dialog';
 import { buildAttentionOverview, readyDocumentsInScope, type AttentionItem } from './attention-overview';
 import { DeleteDialog } from './delete-dialog';
-import { DocumentTile, type TileAction } from './document-tile';
+import type { TileAction } from './document-tile';
 import { describeContents } from './folder-contents';
 import { FolderDeleteDialog } from './folder-delete-dialog';
 import { isItemDrag, type DragItem } from './folder-drag';
 import { FolderNameDialog, type FolderNameResult } from './folder-name-dialog';
-import { FolderTile, type FolderTileAction } from './folder-tile';
+import type { FolderTileAction } from './folder-tile';
+import { SelectionProto, SelectionPrototype } from './selection-prototype';
+import { SelectionToolbar } from './selection-toolbar';
 import { FolderTreeView } from './folder-tree';
 import { modalSurfaceOpen } from './modal-surface';
 import { MoveDialog } from './move-dialog';
@@ -67,11 +68,10 @@ type DialogState =
   templateUrl: './library.html',
   styleUrls: ['./library.scss', './search-field.scss'],
   imports: [
-    AttentionPanel,
     BatchProgressStrip,
     BatchReanalysisDialog,
-    DocumentTile,
-    FolderTile,
+    SelectionPrototype,
+    SelectionToolbar,
     FolderTreeView,
     Reader,
     UploadDialog,
@@ -98,11 +98,19 @@ type DialogState =
   },
   // The data layer is scoped to the signed-in session: this component only
   // exists inside the auth gate's signed-in branch.
-  providers: [...provideDocumentData(), ExtractionFlow, BatchReanalysis, Reminders],
+  providers: [
+    ...provideDocumentData(),
+    ExtractionFlow,
+    BatchReanalysis,
+    Reminders,
+    SelectionProto,
+  ],
 })
 export class Library {
   protected readonly store = inject(LibraryStore);
   protected readonly reminders = inject(Reminders);
+  /** PROTOTYPE (issue #176): the selection-mode state the toolbar reads. */
+  protected readonly proto = inject(SelectionProto);
   protected readonly dialog = signal<DialogState>(null);
   // Instantiating starts Session flow + Extraction Job orchestration for
   // the signed-in session (issue #31); it self-attaches to the Bus, and the
@@ -373,6 +381,12 @@ export class Library {
   protected openReanalyze(): void {
     this.moreMenuOpen.set(false);
     if (!this.batchBusy()) this.dialog.set({ kind: 'reanalyze' });
+  }
+
+  /** PROTOTYPE (issue #176): ⋯ → "Select documents" enters the mode. */
+  protected pickSelect(): void {
+    this.moreMenuOpen.set(false);
+    this.proto.enter();
   }
 
   protected startBatch(criterion: BatchCriterion): void {

@@ -1,0 +1,28 @@
+<button type="button" class="sel-exit" (click)="sel.exit()" aria-label="Done selecting">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
+</button>
+<span class="sel-count" aria-live="polite">{{ sel.count() }} selected</span>
+<span class="sel-helpers">
+  <button type="button" class="link" (click)="sel.selectAll()">Select all</button>
+  <button type="button" class="link" [disabled]="sel.outdated().length === 0" (click)="sel.selectOutdated()">Select outdated</button>
+</span>
+<span class="sel-actions">
+  <button
+    type="button"
+    class="btn btn-primary"
+    [disabled]="sel.count() === 0 || batchBusy()"
+    (click)="sel.dialog.set('reanalyze')"
+  >Re-analyze</button>
+  <button
+    type="button"
+    class="btn btn-secondary"
+    [disabled]="sel.count() === 0"
+    (click)="sel.dialog.set('move')"
+  >Move</button>
+  <button
+    type="button"
+    class="btn btn-danger"
+    [disabled]="sel.count() === 0"
+    (click)="sel.dialog.set('delete')"
+  >Delete</button>
+</span>
