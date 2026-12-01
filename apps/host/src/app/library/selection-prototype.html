@@ -24,7 +24,7 @@
         (doneToggled)="toggleDone($event.item, $event.done)"
       />
     }
-    <div class="grid sel-grid" [class.is-selecting]="sel.modal()">
+    <div class="sel-grid" [class.is-selecting]="sel.modal()">
       @for (folder of store.visibleFolders(); track folder.id) {
         <app-folder-tile
           [folder]="folder"
@@ -76,20 +76,20 @@
        bottom sheet collapsed behind its tab. -->
   @if (sel.railOpen()) {
     <aside class="sel-rail" [class.is-open]="sel.railExpanded()" aria-label="Selection">
-      <button
-        type="button"
-        class="sel-rail-tab"
-        (click)="sel.railExpanded.set(!sel.railExpanded())"
-        [attr.aria-expanded]="sel.railExpanded()"
-      >
-        Selection · {{ sel.count() }}
-        <svg class="chev" [class.is-open]="sel.railExpanded()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
-      </button>
+      <div class="sel-rail-head">
+        <strong>{{ sel.count() }} selected</strong>
+        <button type="button" class="link" (click)="sel.exit()">Done</button>
+        <button
+          type="button"
+          class="sel-rail-chev"
+          (click)="sel.railExpanded.set(!sel.railExpanded())"
+          [attr.aria-expanded]="sel.railExpanded()"
+          aria-label="Toggle selection list"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+        </button>
+      </div>
       <div class="sel-rail-body">
-        <header class="sel-rail-head">
-          <strong>{{ sel.count() }} selected</strong>
-          <button type="button" class="link" (click)="sel.exit()">Done</button>
-        </header>
         <p class="sel-rail-helpers">
           <button type="button" class="link" (click)="sel.selectAll()">Select all</button>
           ·

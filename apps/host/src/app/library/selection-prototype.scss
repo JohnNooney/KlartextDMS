@@ -3,8 +3,29 @@
 // PROTOTYPE (issue #176) — global styles (ViewEncapsulation.None) for the
 // three selection-mode variants; every selector stays under .sel-*/.proto-*.
 
-// The meta line's pieces, copied from library.scss — the prototype replaces
-// the populated branch and re-renders them.
+// The populated branch's own rules, copied from library.scss — emulated
+// encapsulation keeps Library's copies from reaching this template.
+.sel-scroll .meta-line {
+  margin: 0 0 0 6px;
+  font-size: kt.$kt-text-sm;
+  color: kt.$kt-text-muted;
+}
+
+.sel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
+  gap: kt.$kt-space-2;
+  margin-top: kt.$kt-space-4;
+}
+
+@media (max-width: 768px) {
+  // Tiles become list rows (issue #29 mobile navigation). minmax(0, …)
+  // keeps a long-titled row's min-content from widening the track (issue #47).
+  .sel-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .link {
   padding: 0;
   border: 0;
@@ -143,11 +164,25 @@
 }
 
 @media (max-width: 768px) {
-  // Rows, not cards: the check becomes the row's leading slot.
+  // Rows, not cards: the wrapper is the row's bounds — the check trails
+  // inside it rather than hanging off the edge.
   .sel-tile {
     flex-direction: row;
     align-items: center;
-    gap: kt.$kt-space-2;
+    border: 1px solid transparent;
+    border-radius: kt.$kt-radius-md;
+    padding-right: kt.$kt-space-2;
+  }
+
+  .sel-tile.is-on {
+    background: kt.$kt-accent-tint;
+    border-color: kt.$kt-accent;
+  }
+
+  // …and the tile inside stays plain so the check reads as inside the item.
+  .sel-tile.is-on > app-document-tile {
+    background: transparent;
+    border-color: transparent;
   }
 
   .sel-check {
@@ -246,28 +281,47 @@
   overflow: hidden;
 }
 
-.sel-rail-tab {
-  display: none;
-}
-
 .sel-rail-body {
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
 
+// The one header row: count · Done · the collapse affordance (phones only).
 .sel-rail-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: kt.$kt-space-2;
   padding: kt.$kt-space-3 kt.$kt-space-3 0;
 
   strong {
     font-size: kt.$kt-text-sm;
+    flex: 1;
   }
 
   .link {
     font-size: kt.$kt-text-sm;
+  }
+}
+
+.sel-rail-chev {
+  display: none;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: kt.$kt-text-muted;
+  place-items: center;
+  cursor: pointer;
+
+  svg {
+    transition: transform 0.15s;
+  }
+
+  &[aria-expanded='true'] svg {
+    transform: rotate(180deg);
   }
 }
 
@@ -354,7 +408,8 @@
 }
 
 @media (max-width: 768px) {
-  // The rail becomes a bottom sheet collapsed behind its tab.
+  // The rail becomes a bottom sheet: the head row is always out (count,
+  // Done, collapse chevron); helpers, list and actions expand below it.
   .sel-rail {
     position: fixed;
     left: kt.$kt-space-3;
@@ -366,20 +421,14 @@
     z-index: 40;
   }
 
-  .sel-rail-tab {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: kt.$kt-space-2;
-    width: 100%;
+  .sel-rail-head {
     min-height: kt.$kt-touch-target;
     padding: 0 kt.$kt-space-3;
-    border: 0;
     background: kt.$kt-surface;
-    font: inherit;
-    font-size: kt.$kt-text-sm;
-    font-weight: 600;
-    cursor: pointer;
+  }
+
+  .sel-rail-chev {
+    display: grid;
   }
 
   .sel-rail-body {
