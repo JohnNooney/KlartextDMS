@@ -138,20 +138,11 @@
   }
 }
 
+// Phones take variant C's bottom sheet instead — the pill is desktop chrome.
 @media (max-width: 768px) {
-  .sel-pill {
-    left: kt.$kt-space-3;
-    right: kt.$kt-space-3;
-    transform: none;
-    flex-wrap: wrap;
-    justify-content: center;
-    row-gap: kt.$kt-space-1;
-    border-radius: kt.$kt-radius-lg;
-  }
-
-  // The wrapped pill is two rows tall — the popover clears it.
+  .sel-pill,
   .sel-set-list {
-    bottom: 170px;
+    display: none;
   }
 }
 

@@ -416,6 +416,13 @@
   }
 }
 
+// Variant D renders the rail only as its phone sheet — desktop has the pill.
+@media (min-width: 769px) {
+  .sel-rail.for-d {
+    display: none;
+  }
+}
+
 @media (max-width: 768px) {
   // The rail becomes a bottom sheet: the head row is always out (count,
   // Done, collapse chevron); helpers, list and actions expand below it.

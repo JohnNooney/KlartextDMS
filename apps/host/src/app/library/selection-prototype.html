@@ -75,7 +75,7 @@
   <!-- Variant C: the hand-picked set stays visible in a rail; phones get a
        bottom sheet collapsed behind its tab. -->
   @if (sel.railOpen()) {
-    <aside class="sel-rail" [class.is-open]="sel.railExpanded()" aria-label="Selection">
+    <aside class="sel-rail" [class.is-open]="sel.railExpanded()" [class.for-d]="sel.variant() === 'D'" aria-label="Selection">
       <div class="sel-rail-head">
         <strong>{{ sel.count() }} selected</strong>
         <button type="button" class="link" (click)="sel.exit()">Done</button>

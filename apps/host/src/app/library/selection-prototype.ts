@@ -54,9 +54,10 @@ interface SelectionVariantInfo {
  * - **C — Selection rail.** ⋯ → "Select documents" enters the mode and opens
  *   a right rail listing the hand-picked set with per-item remove; phones
  *   collapse it to a bottom chip. Tiles toggle; dragging and ⋯ suspended.
- * - **D — Bottom pill.** C's mode, but the chrome is a centred floating pill
- *   (count · helpers · actions · Done); the picked set expands as a popover
- *   above it instead of a permanent rail.
+ * - **D — Bottom pill.** C's mode, but the desktop chrome is a centred
+ *   floating pill (count · helpers · actions · Done); the picked set expands
+ *   as a popover above it instead of a permanent rail. Phones keep C's
+ *   collapsed chip → sheet.
  */
 const VARIANTS: readonly SelectionVariantInfo[] = [
   { key: 'A', name: 'Toolbar morph' },
@@ -145,8 +146,10 @@ export class SelectionProto {
 
   /** A: the library toolbar swaps for the selection header. */
   readonly morphsToolbar = computed(() => this.variant() === 'A' && this.selecting());
-  /** C: the selection rail beside the grid. */
-  readonly railOpen = computed(() => this.variant() === 'C' && this.selecting());
+  /** The rail — C's desktop rail and phone sheet; D's phone chrome too (CSS hides it on D's desktop). */
+  readonly railOpen = computed(
+    () => (this.variant() === 'C' || this.variant() === 'D') && this.selecting(),
+  );
   /** D: the centred floating pill — C's chrome minus the rail. */
   readonly pillOpen = computed(() => this.variant() === 'D' && this.selecting());
   /** The bottom action bar — B whenever a pick exists; A's phone row (CSS hides it on desktop). */
