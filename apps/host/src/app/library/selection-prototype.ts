@@ -31,7 +31,7 @@ import { ModalSurface } from './modal-surface';
 import { MoveDialog } from './move-dialog';
 import { LibraryStore } from './library.store';
 
-export type SelectionVariant = 'A' | 'B' | 'C';
+export type SelectionVariant = 'A' | 'B' | 'C' | 'D';
 
 interface SelectionVariantInfo {
   key: SelectionVariant;
@@ -54,11 +54,15 @@ interface SelectionVariantInfo {
  * - **C — Selection rail.** ⋯ → "Select documents" enters the mode and opens
  *   a right rail listing the hand-picked set with per-item remove; phones
  *   collapse it to a bottom chip. Tiles toggle; dragging and ⋯ suspended.
+ * - **D — Bottom pill.** C's mode, but the chrome is a centred floating pill
+ *   (count · helpers · actions · Done); the picked set expands as a popover
+ *   above it instead of a permanent rail.
  */
 const VARIANTS: readonly SelectionVariantInfo[] = [
   { key: 'A', name: 'Toolbar morph' },
   { key: 'B', name: 'Ambient checks' },
   { key: 'C', name: 'Selection rail' },
+  { key: 'D', name: 'Bottom pill' },
 ];
 
 /** Above this many members the re-analyze dialog warns about quota (#159). */
@@ -143,22 +147,26 @@ export class SelectionProto {
   readonly morphsToolbar = computed(() => this.variant() === 'A' && this.selecting());
   /** C: the selection rail beside the grid. */
   readonly railOpen = computed(() => this.variant() === 'C' && this.selecting());
+  /** D: the centred floating pill — C's chrome minus the rail. */
+  readonly pillOpen = computed(() => this.variant() === 'D' && this.selecting());
   /** The bottom action bar — B whenever a pick exists; A's phone row (CSS hides it on desktop). */
   readonly barOpen = computed(
     () =>
       (this.variant() === 'B' && this.count() > 0) ||
       (this.variant() === 'A' && this.selecting()),
   );
+  /** Any bottom-of-screen selection chrome — the scroll area pads for it. */
+  readonly chromeOpen = computed(() => this.barOpen() || this.pillOpen());
   /** Tiles toggle instead of opening and stop dragging — the explicit modes. */
   readonly modal = computed(() => this.selecting() && this.variant() !== 'B');
-  /** ⋯ → "Select documents": A's phone entry, C's only entry. */
+  /** ⋯ → "Select documents": A's phone entry, C's and D's only entry. */
   readonly menuEntry = computed(() => this.variant() !== 'B');
   /** A's desktop toolbar button. */
   readonly selectButton = computed(() => this.variant() === 'A');
 
   constructor() {
     const v = this.route.snapshot.queryParamMap.get('variant');
-    if (v === 'B' || v === 'C') this.variant.set(v);
+    if (VARIANTS.some(({ key }) => key === v)) this.variant.set(v as SelectionVariant);
     // Folder navigation, search, and opening a Document leave the mode and
     // drop the pick (#160).
     effect(() => {
@@ -250,7 +258,12 @@ export class SelectionProto {
   templateUrl: './selection-prototype.html',
   // None: the prototype styles reach into the real tiles it wraps.
   encapsulation: ViewEncapsulation.None,
-  styleUrls: ['./selection-prototype.scss', './dialogs.scss', './batch-reanalysis-dialog.scss'],
+  styleUrls: [
+    './selection-prototype.scss',
+    './selection-pill.scss',
+    './dialogs.scss',
+    './batch-reanalysis-dialog.scss',
+  ],
   imports: [AttentionPanel, DocumentTile, FolderTile, ModalSurface, MoveDialog],
   host: {
     '(document:keydown.escape)': 'sel.escape()',
@@ -278,6 +291,8 @@ export class SelectionPrototype {
 
   protected readonly listOpen = signal(false);
   protected readonly deleteListOpen = signal(false);
+  /** Variant D's picked-set popover above the pill. */
+  protected readonly setListOpen = signal(false);
   protected readonly batchBusy = computed(
     () => this.batch.progress().running || this.batch.finishing(),
   );

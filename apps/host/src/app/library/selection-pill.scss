@@ -1,0 +1,157 @@
+@use 'tokens' as kt;
+
+// ---------- D's centred pill + picked-set popover ----------
+
+.sel-pill {
+  position: fixed;
+  left: 50%;
+  bottom: 64px;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: kt.$kt-space-3;
+  max-width: calc(100vw - 24px);
+  padding: kt.$kt-space-2 kt.$kt-space-3;
+  border-radius: 999px;
+  background: kt.$kt-bg;
+  box-shadow: kt.$kt-shadow-popover;
+  white-space: nowrap;
+}
+
+.sel-pill-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  padding: 4px 6px;
+  border-radius: kt.$kt-radius-md;
+  background: transparent;
+  font: inherit;
+  font-size: kt.$kt-text-sm;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    background: kt.$kt-fill;
+  }
+}
+
+.sel-pill-chev {
+  transition: transform 0.15s;
+  color: kt.$kt-text-muted;
+
+  &.is-open {
+    transform: rotate(180deg);
+  }
+}
+
+.sel-pill-helpers {
+  display: inline-flex;
+  gap: kt.$kt-space-3;
+
+  .link {
+    font-size: kt.$kt-text-sm;
+    white-space: nowrap;
+  }
+}
+
+.sel-pill-sep {
+  align-self: stretch;
+  width: 1px;
+  background: kt.$kt-border;
+}
+
+.sel-pill-done {
+  border: 0;
+  padding: 4px 6px;
+  border-radius: kt.$kt-radius-md;
+  background: transparent;
+  font: inherit;
+  font-size: kt.$kt-text-sm;
+  font-weight: 600;
+  color: kt.$kt-text-muted;
+  cursor: pointer;
+
+  &:hover {
+    background: kt.$kt-fill;
+    color: kt.$kt-text;
+  }
+}
+
+.sel-set-list {
+  position: fixed;
+  left: 50%;
+  bottom: 128px;
+  transform: translateX(-50%);
+  z-index: 40;
+  width: min(320px, calc(100vw - 24px));
+  max-height: 45dvh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid kt.$kt-border;
+  border-radius: kt.$kt-radius-lg;
+  background: kt.$kt-bg;
+  box-shadow: kt.$kt-shadow-popover;
+  overflow: hidden;
+}
+
+.sel-set-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: kt.$kt-space-3;
+
+  strong {
+    font-size: kt.$kt-text-sm;
+  }
+
+  .link {
+    font-size: kt.$kt-text-sm;
+  }
+}
+
+.sel-set-empty {
+  margin: 0;
+  padding: 0 kt.$kt-space-3 kt.$kt-space-4;
+  font-size: kt.$kt-text-sm;
+  color: kt.$kt-text-muted;
+}
+
+.sel-set-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border-top: 1px solid kt.$kt-border;
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: kt.$kt-space-2;
+    padding: 6px kt.$kt-space-3;
+    font-size: kt.$kt-text-sm;
+  }
+
+  li + li {
+    border-top: 1px solid kt.$kt-border;
+  }
+}
+
+@media (max-width: 768px) {
+  .sel-pill {
+    left: kt.$kt-space-3;
+    right: kt.$kt-space-3;
+    transform: none;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: kt.$kt-space-1;
+    border-radius: kt.$kt-radius-lg;
+  }
+
+  // The wrapped pill is two rows tall — the popover clears it.
+  .sel-set-list {
+    bottom: 170px;
+  }
+}
+
