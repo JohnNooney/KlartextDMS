@@ -65,6 +65,15 @@
   }
 }
 
+// Folded-in improvement (issue #176): the sidebar tree already names the
+// browsed Folder, so the toolbar title is redundant on desktop. Phones keep
+// it — their sidebar is hidden.
+@media (min-width: 769px) {
+  .library-title {
+    display: none;
+  }
+}
+
 // ---------- Layout: grid scroll area + C's rail ----------
 
 .sel-body {
