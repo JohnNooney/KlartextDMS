@@ -14,6 +14,8 @@ For a new Document's initial Extraction, `trackingFrom` is the Document's `creat
 
 An unchanged schedule retains its state across re-analysis. A newly discovered monthly Action Item, changed cadence/`dayOfMonth`, or change into/out of computability resets the state and uses the original Document `createdAt` as `trackingFrom`, uncapped—even when earlier than the legacy cutover. The Document is the source of truth for Action Item dates, so historical Occurrences and Overdues produced by such a reset are intentional. The schedule fingerprint detects these changes without reopening ADR 0010's ids.
 
+The one exception is a schema upgrade: when the Extraction being replaced was an Outdated Extraction (a prior `schemaVersion`), its `timing: NONE` kinds were normalization artifacts, not real item identity. An orphaned mark then remaps onto a new Action Item instead of pruning when its `sourceQuote` matches exactly one—ambiguous quotes and quotes resurfacing only as Key Takeaways drop the mark, and there is no fuzzy matching. A non-computable target keeps `{ doneAt }` verbatim; a computable monthly target converts it to one `doneOccurrences` entry at the Occurrence containing `doneAt`, with `trackingFrom` on that Occurrence's due date so no pre-mark history is fabricated. Exported Reminder `UID`s and deep links do not carry: a re-export uses the new id, and the previously exported event stands.
+
 ## Considered options
 
 - **A field on `extractions/current`.** Rejected: re-analysis overwrites that document wholesale and would silently undo every mark.
@@ -21,13 +23,13 @@ An unchanged schedule retains its state across re-analysis. A newly discovered m
 - **Keep `doneThrough`.** Rejected: one contiguous watermark cannot represent a missed cycle between two Done cycles, late Done, or undo of one occurrence.
 - **Persist every pending and Done Occurrence.** Rejected: pending cycles are deterministic from the schedule and baseline; storing them adds writes and unbounded records without adding information.
 - **Start every item at its first Done or at re-analysis.** Rejected: the first would prevent Overdue before the first mark; the second would discard the Document's authority over its Action Item dates. Only the initial legacy backfill uses a cutover to avoid inventing history automatically.
-- **Fuzzy re-matching after re-analysis.** Rejected: if a re-analysis shifts an item's quotation the id changes and the item resurfaces not-Done. Resurfacing something already handled is cheap; hiding something genuinely new is not.
+- **Fuzzy re-matching after re-analysis.** Rejected: if a re-analysis shifts an item's quotation the id changes and the item resurfaces not-Done. Resurfacing something already handled is cheap; hiding something genuinely new is not. The schema-upgrade remap above is not fuzzy matching: the quotation must be unchanged and unique on the new Extraction.
 - **Separate Completed and Dismissed states.** Rejected: they would store, render, and undo identically.
 - **Recurring items remain never-Overdue.** Rejected by [Track individual occurrences of recurring Action Items](https://github.com/JohnNooney/KlartextDMS/issues/143): explicit tracking baselines now distinguish genuine tracked misses from pre-tracking history.
 
 ## Consequences
 
-- Orphaned keys (ids no longer in the Extraction) are pruned when the Host saves a new Extraction. State is deleted with its Document; no rules or index changes.
+- Orphaned keys (ids no longer in the Extraction) are pruned when the Host saves a new Extraction — after the schema-upgrade remap has had its chance. State is deleted with its Document; no rules or index changes.
 - The existing Bus messages gain the optional targeted date and richer state shape; protocol `v` stays 1. Sanitizers and conformance fixtures must accept the new monthly entries without treating their mere existence as Done for non-computable items.
 - The legacy backfill adds a one-time Host write per existing Document with monthly Action Items. Sparse Done history grows only when a cycle is marked; there is no rolling retention in v2.1.
 - Occurrence presentation and arbitrary per-cycle actions are decided by [Recurring Action Item Occurrence UX prototype](https://github.com/JohnNooney/KlartextDMS/issues/183), separately from this state model.

@@ -16,7 +16,7 @@ Batch members are ordinary Extraction Jobs (ADR 0003) on the same serial queue, 
 
 ## Consequences
 
-- Upgrading a v1 Extraction can change Action Item ids (`timing: NONE` becomes a real timing kind), so Done marks and exported Reminder `UID`s may reset (ADR 0013 kept); the confirm dialog warns when the selection has Done marks. Carrying marks across a schema upgrade is [#161](https://github.com/JohnNooney/KlartextDMS/issues/161).
+- Upgrading a v1 Extraction can change Action Item ids (`timing: NONE` becomes a real timing kind). Done marks carry over where the same quotation uniquely matches a new Action Item (ADR 0013's schema-upgrade exception, [#161](https://github.com/JohnNooney/KlartextDMS/issues/161)); exported Reminder `UID`s do not — a re-export uses the new id. The confirm dialog still warns when the selection has Done marks or exported Reminders: a mark whose quotation doesn't uniquely match drops, and calendar events are never updated.
 - The Extraction Job queue gains a priority split; Translations (ADR 0009) share it.
 - `BatchReanalysis` retains `start(scope, criterion)` and adds `startSelected(documentIds)`. Both filter through the same eligibility rules and share one queueing implementation and batch lifecycle; callers do not reimplement eligibility.
 - Hand-picked Re-analyze omits the criteria picker but retains explicit confirmation, the eligible title list and count, excluded-member disclosure, Done/Reminder warnings, and the large-batch quota warning.
