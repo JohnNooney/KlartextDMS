@@ -78,7 +78,7 @@
     <aside class="sel-rail" [class.is-open]="sel.railExpanded()" [class.for-d]="sel.variant() === 'D'" aria-label="Selection">
       <div class="sel-rail-head">
         <strong>{{ sel.count() }} selected</strong>
-        <button type="button" class="link" (click)="sel.exit()">Done</button>
+        <button type="button" class="link" (click)="sel.exit()">Cancel</button>
         <button
           type="button"
           class="sel-rail-chev"
@@ -244,7 +244,7 @@
       (click)="sel.dialog.set('delete')"
     >Delete</button>
     <span class="sel-pill-sep"></span>
-    <button type="button" class="sel-pill-done" (click)="sel.exit()">Done</button>
+    <button type="button" class="sel-pill-done" (click)="sel.exit()">Cancel</button>
   </div>
 }
 

@@ -164,8 +164,8 @@ export class SelectionProto {
   readonly modal = computed(() => this.selecting() && this.variant() !== 'B');
   /** ⋯ → "Select documents": A's phone entry, C's and D's only entry. */
   readonly menuEntry = computed(() => this.variant() !== 'B');
-  /** A's desktop toolbar button. */
-  readonly selectButton = computed(() => this.variant() === 'A');
+  /** The desktop toolbar button — A's and D's header entry. */
+  readonly selectButton = computed(() => this.variant() === 'A' || this.variant() === 'D');
 
   constructor() {
     const v = this.route.snapshot.queryParamMap.get('variant');
@@ -192,9 +192,19 @@ export class SelectionProto {
     return this.picked().has(id);
   }
 
-  /** A ready tile offers a checkbox — always in a mode, ambient in B. */
+  /**
+   * A ready tile offers a checkbox — always inside a mode; ambient (the
+   * item-level entry) in B and D.
+   */
   checkable(doc: DocumentRecord): boolean {
-    return doc.status === 'ready' && (this.variant() === 'B' || this.selecting());
+    const ambient = this.variant() === 'B' || this.variant() === 'D';
+    return doc.status === 'ready' && (ambient || this.selecting());
+  }
+
+  /** An ambient check on a tile is also the per-item entry into the mode (D). */
+  check(doc: DocumentRecord): void {
+    if (!this.selecting() && this.variant() !== 'B') this.enter();
+    this.toggle(doc);
   }
 
   enter(): void {
@@ -349,7 +359,7 @@ export class SelectionPrototype {
 
   protected onCheck(doc: DocumentRecord, event: Event): void {
     event.stopPropagation();
-    this.sel.toggle(doc);
+    this.sel.check(doc);
   }
 
   protected openAttentionItem(item: AttentionItem): void {
