@@ -456,6 +456,11 @@ export class Library {
 
   protected onTileAction(doc: DocumentRecord, action: TileAction): void {
     switch (action) {
+      // PROTOTYPE (issue #176): the per-item entry — ⋯ → Select enters the
+      // mode with this Document picked.
+      case 'select':
+        this.proto.enterWith(doc);
+        break;
       case 'cancel-upload':
         this.store.cancelUpload(doc.id);
         break;

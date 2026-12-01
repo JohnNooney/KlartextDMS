@@ -55,9 +55,11 @@ interface SelectionVariantInfo {
  *   a right rail listing the hand-picked set with per-item remove; phones
  *   collapse it to a bottom chip. Tiles toggle; dragging and ⋯ suspended.
  * - **D — Bottom pill.** C's mode, but the desktop chrome is a centred
- *   floating pill (count · helpers · actions · Done); the picked set expands
- *   as a popover above it instead of a permanent rail. Phones keep C's
- *   collapsed chip → sheet.
+ *   floating pill (count · helpers · actions · Cancel); the picked set
+ *   expands as a popover above it instead of a permanent rail. Entries: the
+ *   toolbar `Select` button, ⋯ → "Select documents", and each tile's ⋯ →
+ *   "Select" (pre-picks that Document). Phones keep C's collapsed
+ *   chip → sheet.
  */
 const VARIANTS: readonly SelectionVariantInfo[] = [
   { key: 'A', name: 'Toolbar morph' },
@@ -192,18 +194,14 @@ export class SelectionProto {
     return this.picked().has(id);
   }
 
-  /**
-   * A ready tile offers a checkbox — always inside a mode; ambient (the
-   * item-level entry) in B and D.
-   */
+  /** A ready tile offers a checkbox — always inside a mode, ambient in B. */
   checkable(doc: DocumentRecord): boolean {
-    const ambient = this.variant() === 'B' || this.variant() === 'D';
-    return doc.status === 'ready' && (ambient || this.selecting());
+    return doc.status === 'ready' && (this.variant() === 'B' || this.selecting());
   }
 
-  /** An ambient check on a tile is also the per-item entry into the mode (D). */
-  check(doc: DocumentRecord): void {
-    if (!this.selecting() && this.variant() !== 'B') this.enter();
+  /** ⋯ → Select on a tile enters the mode with that Document picked. */
+  enterWith(doc: DocumentRecord): void {
+    this.enter();
     this.toggle(doc);
   }
 
@@ -359,7 +357,7 @@ export class SelectionPrototype {
 
   protected onCheck(doc: DocumentRecord, event: Event): void {
     event.stopPropagation();
-    this.sel.check(doc);
+    this.sel.toggle(doc);
   }
 
   protected openAttentionItem(item: AttentionItem): void {

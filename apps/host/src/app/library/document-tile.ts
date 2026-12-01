@@ -6,6 +6,7 @@ import { setDragItem } from './folder-drag';
 
 /** The ⋮ menu verbs a tile can emit; the library maps them to store calls. */
 export type TileAction =
+  | 'select'
   | 'cancel-upload'
   | 'retry-upload'
   | 'remove'
@@ -68,6 +69,8 @@ export class DocumentTile {
   readonly extractionJob = input<TileExtractionJob | null>(null);
   /** The Document holds a stored Extraction — suppresses the failure badge (#32). */
   readonly hasExtraction = input(false);
+  /** PROTOTYPE (issue #176): the ⋮ menu leads with Select — a per-item entry to the mode. */
+  readonly offerSelect = input(false);
 
   readonly opened = output<void>();
   readonly action = output<TileAction>();
@@ -96,6 +99,9 @@ export class DocumentTile {
         return [{ action: 'cancel-upload', label: 'Cancel upload' }];
       case 'ready':
         return [
+          ...(this.offerSelect()
+            ? [{ action: 'select' as TileAction, label: 'Select' }]
+            : []),
           // A failed analysis with nothing stored offers the retry (#32).
           ...(this.chipJob() === 'failed' && !this.hasExtraction()
             ? [{ action: 'retry-extraction' as TileAction, label: 'Retry analysis' }]

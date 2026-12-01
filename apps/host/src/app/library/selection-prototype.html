@@ -43,6 +43,7 @@
         >
           <app-document-tile
             [doc]="doc"
+            [offerSelect]="sel.menuEntry()"
             [progress]="store.progress().get(doc.id) ?? null"
             [canRetry]="store.canRetryUpload(doc.id)"
             [deleteFailed]="store.failedDeletes().has(doc.id)"
