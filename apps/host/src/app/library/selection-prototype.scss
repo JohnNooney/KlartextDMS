@@ -74,6 +74,12 @@
   }
 }
 
+// Folded-in improvement (issue #176): the sidebar head's + duplicates the
+// toolbar's New folder — the sidebar only renders on desktop anyway.
+.tree-new {
+  display: none;
+}
+
 // ---------- Layout: grid scroll area + C's rail ----------
 
 .sel-body {
