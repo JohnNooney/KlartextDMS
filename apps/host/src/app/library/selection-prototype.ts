@@ -56,10 +56,9 @@ interface SelectionVariantInfo {
  *   collapse it to a bottom chip. Tiles toggle; dragging and ⋯ suspended.
  * - **D — Bottom pill.** C's mode, but the desktop chrome is a centred
  *   floating pill (count · helpers · actions · Cancel); the picked set
- *   expands as a popover above it instead of a permanent rail. Entries: the
- *   toolbar `Select` button, ⋯ → "Select documents", and each tile's ⋯ →
- *   "Select" (pre-picks that Document). Phones keep C's collapsed
- *   chip → sheet.
+ *   expands as a popover above it instead of a permanent rail. Entries: ⋯ →
+ *   "Select documents" and each tile's ⋯ → "Select" (pre-picks that
+ *   Document). Phones keep C's collapsed chip → sheet.
  */
 const VARIANTS: readonly SelectionVariantInfo[] = [
   { key: 'A', name: 'Toolbar morph' },
@@ -166,8 +165,8 @@ export class SelectionProto {
   readonly modal = computed(() => this.selecting() && this.variant() !== 'B');
   /** ⋯ → "Select documents": A's phone entry, C's and D's only entry. */
   readonly menuEntry = computed(() => this.variant() !== 'B');
-  /** The desktop toolbar button — A's and D's header entry. */
-  readonly selectButton = computed(() => this.variant() === 'A' || this.variant() === 'D');
+  /** A's desktop toolbar button (D keeps its entries inside the ⋯ menus). */
+  readonly selectButton = computed(() => this.variant() === 'A');
 
   constructor() {
     const v = this.route.snapshot.queryParamMap.get('variant');
