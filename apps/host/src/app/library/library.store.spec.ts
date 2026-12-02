@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { goldenFixtureMessages, normalizeExtractionRecord } from '@klartext/bus-contract';
 import type { ActionItemStates, ExtractionRecord } from '@klartext/bus-contract';
 import { HostBus } from '../bus/host-bus';
+import { MAX_DOCUMENT_BYTES } from '../data/document';
 import type {
   DocumentRecord,
   DocumentStatus,
@@ -375,6 +376,23 @@ describe('LibraryStore', () => {
       tone: 'error',
       title: 'Only PDF files are supported',
       body: 'bild.png',
+    });
+  });
+
+  it('rejects an oversized PDF with the size notification and writes no metadata', async () => {
+    const { store, repository, toasts } = setup();
+    store.uploadFiles([
+      new File([new Uint8Array(MAX_DOCUMENT_BYTES + 1)], 'gross.pdf', {
+        type: 'application/pdf',
+      }),
+    ]);
+    await flush();
+
+    expect(repository.records.size).toBe(0);
+    expect(toasts.toasts()[0]).toMatchObject({
+      tone: 'error',
+      title: 'File exceeds the 10 MB limit',
+      body: 'gross.pdf',
     });
   });
 
