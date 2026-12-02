@@ -7,7 +7,9 @@ import type { PdfDocumentRef, PdfEngine, PdfPageRef, PdfTextLayerRef } from './p
  * a half-megabyte parser shouldn't cost the library its first paint; the
  * dynamic import also keeps the engine out of unit-test module graphs.
  * The worker ships as a static asset (angular.json copies
- * `pdf.worker.min.mjs` next to `assets/`).
+ * `pdf.worker.min.mjs` next to `assets/`, along with the wasm/cmaps/
+ * standard_fonts/iccs support directories JBIG2, JPEG2000 and ICC-coded
+ * documents decode through).
  */
 @Injectable()
 export class PdfJsEngine implements PdfEngine {
@@ -15,7 +17,7 @@ export class PdfJsEngine implements PdfEngine {
 
   private module(): Promise<typeof import('pdfjs-dist')> {
     this.pdfjs ??= import('pdfjs-dist').then((pdfjs) => {
-      pdfjs.GlobalWorkerOptions.workerSrc = 'assets/pdf.worker.min.mjs';
+      pdfjs.GlobalWorkerOptions.workerSrc = '/assets/pdf.worker.min.mjs';
       return pdfjs;
     });
     return this.pdfjs;
@@ -28,7 +30,14 @@ export class PdfJsEngine implements PdfEngine {
     const pdfjs = await this.module();
     // pdf.js takes ownership of the bytes it receives — pass a copy so the
     // caller's ArrayBuffer survives the transfer to the worker (ADR 0002).
-    const task = pdfjs.getDocument({ data: new Uint8Array(source.data.slice(0)) });
+    const task = pdfjs.getDocument({
+      data: new Uint8Array(source.data.slice(0)),
+      wasmUrl: '/assets/wasm/',
+      iccUrl: '/assets/iccs/',
+      cMapUrl: '/assets/cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: '/assets/standard_fonts/',
+    });
     if (source.onProgress) {
       task.onProgress = (progress: { loaded: number; total?: number }) =>
         source.onProgress!(progress);
