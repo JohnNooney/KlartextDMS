@@ -1,0 +1,309 @@
+@if (!enabled) {
+  <app-attention-panel
+    [groups]="groups()"
+    [done]="done()"
+    [reading]="reading()"
+    (itemOpened)="itemOpened.emit($event)"
+    (reminderRequested)="reminderRequested.emit($event)"
+    (doneToggled)="doneToggled.emit($event)"
+  />
+} @else {
+  <section class="occ-proto" aria-label="Recurring occurrence UX prototype">
+    <div class="proto-banner">
+      <strong>Prototype fixture</strong>
+      <span>Read time is fixed at 8 Dec 2026. Marks are in memory and shared by the Host and Guest stand-ins.</span>
+      <button type="button" (click)="resetFixture()">Reset</button>
+    </div>
+
+    <div class="proto-stage">
+      <section class="host-pane" aria-labelledby="host-pane-title">
+        <h2 id="host-pane-title">Host attention overview</h2>
+        <section class="attention" aria-label="Needs your attention">
+          <div class="attention-head">
+            <span class="attention-title">Needs your attention</span>
+            <span class="attention-count">
+              {{ variant() === 'C' ? unfinishedOccurrenceCount() : pendingItems().length }}
+            </span>
+            <button type="button" class="attention-see-all" (click)="sheetOpen.set(true)">See All</button>
+          </div>
+
+          @if (variant() !== 'C') {
+            @for (item of cardItems(); track item.id) {
+              <div class="attention-row">
+                <button type="button" class="round-action" title="Mark oldest unfinished occurrence done" aria-label="Mark oldest unfinished occurrence done" (click)="markOldest(item, $event)">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>
+                </button>
+                <button type="button" class="round-action" title="Add reminder" aria-label="Add reminder" (click)="reminderSample(item, $event)">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M12 13v4M10 15h4"/></svg>
+                </button>
+                <div class="host-row-body">
+                  <div class="host-row-line">
+                    <span class="attention-text">{{ item.text }}</span>
+                    <span class="attention-when" [attr.data-urgency]="item.urgency">{{ item.cardWhen }}</span>
+                  </div>
+                  @if (variant() === 'B') {
+                    <ng-container [ngTemplateOutlet]="strip" [ngTemplateOutletContext]="{ $implicit: item }" />
+                  } @else {
+                    <span class="host-subline">{{ item.aggregateLabel }}</span>
+                  }
+                </div>
+              </div>
+            }
+          } @else {
+            @for (row of occurrenceCardRows(); track row.item.id + row.occurrence.dueDate) {
+              <div class="attention-row occurrence-first">
+                <button type="button" class="round-action" [attr.aria-label]="'Mark ' + row.occurrence.fullDate + ' done'" (click)="markOccurrence(row.item, row.occurrence, $event)">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>
+                </button>
+                <div class="host-row-body">
+                  <div class="host-row-line">
+                    <span class="attention-text">{{ row.item.text }}</span>
+                    <span class="attention-when" [attr.data-urgency]="row.occurrence.state === 'missed' ? 'overdue' : row.item.urgency">{{ row.occurrence.statusLabel }}</span>
+                  </div>
+                  <span class="host-subline">{{ row.occurrence.fullDate }} occurrence · {{ row.item.scheduleLabel }}</span>
+                </div>
+              </div>
+            }
+          }
+        </section>
+      </section>
+
+      <section class="guest-pane" aria-labelledby="guest-pane-title">
+        <h2 id="guest-pane-title">Guest panel stand-in</h2>
+        <div class="guest-frame">
+          <div class="fixture-picker" aria-label="Fixture document">
+            @for (doc of docOptions(); track doc.id) {
+              <button type="button" [class.on]="selectedDocId() === doc.id" (click)="selectDoc(doc.id)">
+                {{ doc.title.replace('.pdf', '') }}
+              </button>
+            }
+          </div>
+          <header class="guest-header">
+            <h3 lang="de">{{ selectedDocumentTitle().replace('.pdf', '') }}</h3>
+            <p>Translated from German · recurring fixture</p>
+          </header>
+          <section class="guest-section">
+            <h4>Needs your attention</h4>
+            @if (guestPendingItems().length === 0) {
+              <p class="guest-empty">Nothing needs your attention.</p>
+            }
+            <ul class="guest-list">
+              @for (item of guestPendingItems(); track item.id) {
+                <li class="guest-item">
+                  <div class="guest-row">
+                    <button type="button" class="round-action" title="Mark oldest unfinished occurrence done" aria-label="Mark oldest unfinished occurrence done" (click)="markOldest(item, $event)">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>
+                    </button>
+                    <button type="button" class="round-action" title="Add reminder" aria-label="Add reminder" (click)="reminderSample(item, $event)">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M12 13v4M10 15h4"/></svg>
+                    </button>
+                    <div class="guest-copy">
+                      <span class="guest-text">{{ item.text }}</span>
+                      <span class="guest-chip" [attr.data-urgency]="item.urgency">{{ item.aggregateLabel }}</span>
+                      @if (variant() === 'B') {
+                        <ng-container [ngTemplateOutlet]="strip" [ngTemplateOutletContext]="{ $implicit: item }" />
+                      }
+                    </div>
+                    <button type="button" class="disclosure" [attr.aria-expanded]="isExpanded(item.id)" (click)="toggleExpanded(item.id)">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" [class.open]="isExpanded(item.id)"><path d="m9 6 6 6-6 6"/></svg>
+                    </button>
+                  </div>
+                  @if (variant() === 'C' || isExpanded(item.id)) {
+                    <ng-container [ngTemplateOutlet]="occurrenceList" [ngTemplateOutletContext]="{ $implicit: item }" />
+                  }
+                </li>
+              }
+            </ul>
+            @if (guestDoneItems().length) {
+              <button type="button" class="done-toggle" [attr.aria-expanded]="guestDoneOpen()" (click)="guestDoneOpen.update(toggle)">
+                Done ({{ guestDoneItems().length }})
+              </button>
+              @if (guestDoneOpen()) {
+                <ul class="guest-list done-list">
+                  @for (item of guestDoneItems(); track item.id) {
+                    <li class="guest-item">
+                      <div class="guest-row">
+                        <button type="button" class="round-action checked" title="Undo latest Done occurrence" aria-label="Undo latest Done occurrence" (click)="undoLatest(item, $event)">
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-4.9"/></svg>
+                        </button>
+                        <div class="guest-copy">
+                          <span class="guest-text">{{ item.text }}</span>
+                          <span class="host-subline">Latest Done {{ item.latestDone?.fullDate }}</span>
+                          @if (variant() !== 'A') {
+                            <ng-container [ngTemplateOutlet]="strip" [ngTemplateOutletContext]="{ $implicit: item }" />
+                          }
+                        </div>
+                      </div>
+                      @if (variant() === 'C' || isExpanded(item.id)) {
+                        <ng-container [ngTemplateOutlet]="occurrenceList" [ngTemplateOutletContext]="{ $implicit: item }" />
+                      }
+                    </li>
+                  }
+                </ul>
+              }
+            }
+          </section>
+        </div>
+      </section>
+    </div>
+
+    @if (sheetOpen()) {
+      <button type="button" class="sheet-backdrop" aria-label="Close See All" (click)="sheetOpen.set(false)"></button>
+      <section class="see-all-sheet" role="dialog" aria-modal="true" aria-labelledby="see-all-title">
+        <header class="sheet-head">
+          <h2 id="see-all-title">Needs your attention</h2>
+          <button type="button" class="close-btn" aria-label="Close" (click)="sheetOpen.set(false)">×</button>
+        </header>
+        <div class="sheet-body">
+          @for (group of pendingGroups(); track group.key) {
+            <section class="sheet-group" [attr.data-urgency]="group.key">
+              <h3>{{ group.label }}</h3>
+              <ul class="sheet-list">
+                @for (item of group.items; track item.id) {
+                  <li class="sheet-item">
+                    @if (variant() !== 'C') {
+                      <div class="sheet-rowline">
+                        <button type="button" class="round-action" title="Mark oldest unfinished occurrence done" aria-label="Mark oldest unfinished occurrence done" (click)="markOldest(item, $event)">
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>
+                        </button>
+                        <button type="button" class="round-action" title="Add reminder" aria-label="Add reminder" (click)="reminderSample(item, $event)">
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M12 13v4M10 15h4"/></svg>
+                        </button>
+                        <div class="sheet-copy">
+                          <span class="sheet-title">{{ item.text }}</span>
+                          <span class="guest-chip" [attr.data-urgency]="item.urgency">{{ item.aggregateLabel }}</span>
+                          <span class="sheet-doc" lang="de">{{ item.documentTitle }} · {{ item.path }}</span>
+                          @if (variant() === 'B') {
+                            <ng-container [ngTemplateOutlet]="strip" [ngTemplateOutletContext]="{ $implicit: item }" />
+                          }
+                        </div>
+                        <span class="sheet-page">p. {{ item.page }}</span>
+                        @if (variant() === 'A') {
+                          <button type="button" class="occurrences-toggle" [attr.aria-expanded]="isExpanded(item.id)" (click)="toggleExpanded(item.id)">
+                            Occurrences
+                          </button>
+                        }
+                      </div>
+                      @if (variant() === 'A' && isExpanded(item.id)) {
+                        <ng-container [ngTemplateOutlet]="occurrenceList" [ngTemplateOutletContext]="{ $implicit: item }" />
+                      }
+                    } @else {
+                      <div class="occurrence-group-head">
+                        <div>
+                          <strong>{{ item.text }}</strong>
+                          <span>{{ item.aggregateLabel }}</span>
+                        </div>
+                        <span class="sheet-page">p. {{ item.page }}</span>
+                      </div>
+                      <ng-container [ngTemplateOutlet]="occurrenceList" [ngTemplateOutletContext]="{ $implicit: item }" />
+                    }
+                  </li>
+                }
+              </ul>
+            </section>
+          }
+
+          @if (doneItems().length) {
+            <section class="sheet-done">
+              <button type="button" class="done-toggle" [attr.aria-expanded]="doneOpen()" (click)="doneOpen.update(toggle)">
+                Done ({{ doneItems().length }})
+              </button>
+              @if (doneOpen()) {
+                <ul class="sheet-list done-list">
+                  @for (item of doneItems(); track item.id) {
+                    <li class="sheet-item">
+                      <div class="sheet-rowline">
+                        <button type="button" class="round-action checked" title="Undo latest Done occurrence" aria-label="Undo latest Done occurrence" (click)="undoLatest(item, $event)">
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-4.9"/></svg>
+                        </button>
+                        <div class="sheet-copy">
+                          <span class="sheet-title">{{ item.text }}</span>
+                          <span class="sheet-doc" lang="de">{{ item.documentTitle }} · latest Done {{ item.latestDone?.fullDate }}</span>
+                          @if (variant() === 'B') {
+                            <ng-container [ngTemplateOutlet]="strip" [ngTemplateOutletContext]="{ $implicit: item }" />
+                          }
+                        </div>
+                      </div>
+                      @if (variant() === 'C') {
+                        <ng-container [ngTemplateOutlet]="occurrenceList" [ngTemplateOutletContext]="{ $implicit: item }" />
+                      }
+                    </li>
+                  }
+                </ul>
+              }
+            </section>
+          }
+        </div>
+      </section>
+    }
+  </section>
+
+  @if (devMode) {
+    <div class="proto-switcher" role="toolbar" aria-label="Occurrence UX prototype">
+      <button type="button" (click)="stepVariant(-1)" aria-label="Previous variant">‹</button>
+      <span>{{ variant() }} · {{ names[variant()] }}</span>
+      <button type="button" (click)="stepVariant(1)" aria-label="Next variant">›</button>
+      <small>{{ lastAction() }}</small>
+    </div>
+  }
+
+  <ng-template #strip let-item>
+    <div class="occ-strip" aria-label="Occurrences">
+      @for (occurrence of item.occurrences; track occurrence.dueDate) {
+        <button
+          type="button"
+          class="occ-pill"
+          [attr.data-state]="occurrence.state"
+          [class.inactionable]="!canMark(occurrence) && !canUndo(occurrence)"
+          [attr.aria-label]="occurrence.fullDate + ' ' + occurrence.statusLabel"
+          [title]="occurrence.fullDate + ' · ' + occurrence.statusLabel"
+          (click)="occurrenceTap(item, occurrence, $event)"
+        >
+          <span>{{ occurrence.month }}</span>
+          <strong>{{ occurrence.day }}</strong>
+        </button>
+      }
+    </div>
+  </ng-template>
+
+  <ng-template #occurrenceList let-item>
+    <ul class="occ-list" [attr.data-variant]="variant()">
+      @for (occurrence of item.occurrences; track occurrence.dueDate) {
+        <li [attr.data-state]="occurrence.state">
+          <button
+            type="button"
+            class="occ-state-button"
+            [disabled]="!canMark(occurrence) && !canUndo(occurrence)"
+            [attr.aria-label]="occurrence.done ? 'Undo ' + occurrence.fullDate : 'Mark ' + occurrence.fullDate + ' done'"
+            (click)="occurrenceTap(item, occurrence, $event)"
+          >
+            @if (occurrence.done) {
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-4.9"/></svg>
+            } @else {
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>
+            }
+          </button>
+          <span class="occ-date">{{ occurrence.fullDate }}</span>
+          <span class="occ-status">{{ occurrence.statusLabel }}</span>
+          @if (occurrence.oldestUnfinished) {
+            <span class="occ-note">drives Urgency</span>
+          }
+          @if (occurrence.latestDone && item.allDone) {
+            <span class="occ-note">aggregate Undo target</span>
+          }
+          @if (canMark(occurrence)) {
+            <button type="button" class="mini-action" (click)="markOccurrence(item, occurrence, $event)">Mark done</button>
+          }
+          @if (canUndo(occurrence)) {
+            <button type="button" class="mini-action" (click)="undoOccurrence(item, occurrence, $event)">Undo</button>
+          }
+        </li>
+      }
+    </ul>
+    @if (item.reanalysisHistory) {
+      <p class="history-note">
+        Re-analysis found this schedule on a Document dated 14 Mar 2024, so this backlog is intentional — not pre-tracking noise.
+      </p>
+    }
+  </ng-template>
+}
