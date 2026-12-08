@@ -87,6 +87,12 @@ interface PendingGroup {
   items: ItemView[];
 }
 
+interface OccurrenceSlot {
+  key: string;
+  occurrence: OccurrenceView | null;
+  collapsedCount: number;
+}
+
 function monthlySeries(dayOfMonth: number, monthsBack: number): string[] {
   const [year, month] = TODAY.split('-').map(Number);
   const dates: string[] = [];
@@ -311,7 +317,8 @@ export class OccurrenceUxPrototype {
   protected readonly guestDoneOpen = signal(false);
   protected readonly lastAction = signal('No action yet — fixture state is shared by both panes.');
   protected readonly selectedDocId = signal('rent-doc');
-  protected readonly expandedItems = signal<Record<string, boolean>>({ power: true });
+  protected readonly expandedItems = signal<Record<string, boolean>>({});
+  protected readonly fullHistoryItems = signal<Record<string, boolean>>({});
   protected readonly toggle = (open: boolean): boolean => !open;
 
   private readonly fixtures = makeFixtures();
@@ -396,12 +403,58 @@ export class OccurrenceUxPrototype {
     return this.expandedItems()[itemId] === true;
   }
 
+  protected occurrenceSlots(item: ItemView): OccurrenceSlot[] {
+    const occurrences = item.occurrences;
+    const all = occurrences.map((occurrence) => ({
+      key: `occurrence-${occurrence.dueDate}`,
+      occurrence,
+      collapsedCount: 0,
+    }));
+    if (this.variant() !== 'A' || occurrences.length <= 8 || this.fullHistoryItems()[item.id]) {
+      return all;
+    }
+
+    const visible = new Set<number>();
+    for (let index = Math.max(0, occurrences.length - 5); index < occurrences.length; index++) {
+      visible.add(index);
+    }
+    const oldestIndex = occurrences.findIndex((occurrence) => occurrence.oldestUnfinished);
+    if (oldestIndex >= 0) visible.add(oldestIndex);
+
+    const slots: OccurrenceSlot[] = [];
+    let index = 0;
+    while (index < occurrences.length) {
+      if (visible.has(index)) {
+        slots.push({
+          key: `occurrence-${occurrences[index]!.dueDate}`,
+          occurrence: occurrences[index]!,
+          collapsedCount: 0,
+        });
+        index += 1;
+        continue;
+      }
+      let end = index;
+      while (end < occurrences.length && !visible.has(end)) end += 1;
+      slots.push({
+        key: `collapsed-${index}-${end}`,
+        occurrence: null,
+        collapsedCount: end - index,
+      });
+      index = end;
+    }
+    return slots;
+  }
+
+  protected showAllOccurrences(itemId: string): void {
+    this.fullHistoryItems.update((shown) => ({ ...shown, [itemId]: true }));
+  }
+
   protected canMark(occurrence: OccurrenceView): boolean {
     return !occurrence.done && (this.variant() !== 'A' || occurrence.oldestUnfinished);
   }
 
   protected canUndo(occurrence: OccurrenceView): boolean {
-    return occurrence.done && (this.variant() !== 'A' || occurrence.latestDone);
+    return occurrence.done;
   }
 
   protected occurrenceTap(item: ItemView, occurrence: OccurrenceView, event?: MouseEvent): void {

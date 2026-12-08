@@ -268,36 +268,41 @@
 
   <ng-template #occurrenceList let-item>
     <ul class="occ-list" [attr.data-variant]="variant()">
-      @for (occurrence of item.occurrences; track occurrence.dueDate) {
-        <li [attr.data-state]="occurrence.state">
-          <button
-            type="button"
-            class="occ-state-button"
-            [disabled]="!canMark(occurrence) && !canUndo(occurrence)"
-            [attr.aria-label]="occurrence.done ? 'Undo ' + occurrence.fullDate : 'Mark ' + occurrence.fullDate + ' done'"
-            (click)="occurrenceTap(item, occurrence, $event)"
-          >
-            @if (occurrence.done) {
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-4.9"/></svg>
-            } @else {
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>
+      @for (slot of occurrenceSlots(item); track slot.key) {
+        @if (slot.occurrence; as occurrence) {
+          <li [attr.data-state]="occurrence.state">
+            <button
+              type="button"
+              class="occ-state-button"
+              [disabled]="!canMark(occurrence) && !canUndo(occurrence)"
+              [attr.aria-label]="occurrence.done ? 'Undo ' + occurrence.fullDate : 'Mark ' + occurrence.fullDate + ' done'"
+              (click)="occurrenceTap(item, occurrence, $event)"
+            >
+              @if (occurrence.done) {
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-4.9"/></svg>
+              } @else {
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>
+              }
+            </button>
+            <span class="occ-date">{{ occurrence.fullDate }}</span>
+            <span class="occ-status">{{ occurrence.statusLabel }}</span>
+            @if (occurrence.oldestUnfinished) {
+              <span class="occ-note">drives Urgency</span>
             }
-          </button>
-          <span class="occ-date">{{ occurrence.fullDate }}</span>
-          <span class="occ-status">{{ occurrence.statusLabel }}</span>
-          @if (occurrence.oldestUnfinished) {
-            <span class="occ-note">drives Urgency</span>
-          }
-          @if (occurrence.latestDone && item.allDone) {
-            <span class="occ-note">aggregate Undo target</span>
-          }
-          @if (canMark(occurrence)) {
-            <button type="button" class="mini-action" (click)="markOccurrence(item, occurrence, $event)">Mark done</button>
-          }
-          @if (canUndo(occurrence)) {
-            <button type="button" class="mini-action" (click)="undoOccurrence(item, occurrence, $event)">Undo</button>
-          }
-        </li>
+            @if (canMark(occurrence)) {
+              <button type="button" class="mini-action" (click)="markOccurrence(item, occurrence, $event)">Mark {{ occurrence.fullDate }} done</button>
+            }
+            @if (canUndo(occurrence)) {
+              <button type="button" class="mini-action" (click)="undoOccurrence(item, occurrence, $event)">Undo</button>
+            }
+          </li>
+        } @else {
+          <li class="occ-collapsed">
+            <button type="button" (click)="showAllOccurrences(item.id)">
+              {{ slot.collapsedCount }} more Occurrences · Show all
+            </button>
+          </li>
+        }
       }
     </ul>
     @if (item.reanalysisHistory) {
