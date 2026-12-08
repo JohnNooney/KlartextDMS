@@ -45,7 +45,7 @@ One due cycle of a monthly recurring Action Item, identified by its actual due d
 _Avoid_: cycle, instance
 
 **Done**:
-The user's reversible mark that an Action Item no longer needs their attention — filed, paid, or simply acknowledged. One state for every kind of timing: a monthly recurring item is Done per Occurrence, and the whole item is Done only when every tracked Occurrence through the current one is Done. Mark done addresses the oldest unfinished Occurrence; aggregate Undo reopens the latest Done Occurrence. Any other Action Item stays Done until the user undoes it. An Action Item whose quotation changes on re-analysis counts as a new item and is no longer Done — except on a schema upgrade, where an unchanged quotation carries its Done mark to the new Action Item (the old timing-less identity was a formatting artifact, not a different item).
+The user's reversible mark that an Action Item no longer needs their attention — filed, paid, or simply acknowledged. One state for every kind of timing: a monthly recurring item is Done per Occurrence, and the whole item is Done only when every tracked Occurrence through the current one is Done. Mark done addresses the oldest unfinished Occurrence. Undo is per Occurrence: an aggregate Undo reopens the latest Done Occurrence, while a per-Occurrence Undo reopens that date. Any other Action Item stays Done until the user undoes it. An Action Item whose quotation changes on re-analysis counts as a new item and is no longer Done — except on a schema upgrade, where an unchanged quotation carries its Done mark to the new Action Item (the old timing-less identity was a formatting artifact, not a different item).
 _Avoid_: completed, dismissed, resolved, archived, acknowledged
 
 **Key Takeaway**:
