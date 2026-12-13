@@ -167,9 +167,8 @@ test('moves several selected Documents with the picker as the only confirmation'
     await expect(pill()).toContainText('2 selected');
 
     await pill().getByRole('button', { name: 'Move', exact: true }).click();
-    const dialog = page().locator('app-move-dialog');
+    const dialog = page().getByRole('dialog', { name: 'Move “2 documents”' });
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('Move “2 documents”');
     await expect(dialog.getByRole('option', { name: fixture.home.name })).toBeDisabled();
     await dialog.getByRole('option', { name: fixture.target.name }).click();
     await dialog.getByRole('button', { name: 'Move 2 documents' }).click();
@@ -194,7 +193,7 @@ test('deletes several selected Documents through one collective confirmation', a
     await expect(pill()).toContainText('3 selected');
 
     await pill().getByRole('button', { name: 'Delete', exact: true }).click();
-    const dialog = page().locator('app-selection-delete-dialog');
+    const dialog = page().getByRole('alertdialog', { name: 'Delete 3 documents' });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText('Delete 3 documents');
     await expect(dialog).toContainText('permanently deletes the PDFs and Extractions');
@@ -210,7 +209,7 @@ test('deletes several selected Documents through one collective confirmation', a
 
     await pill().getByRole('button', { name: 'Delete', exact: true }).click();
     await page()
-      .locator('app-selection-delete-dialog')
+      .getByRole('alertdialog', { name: 'Delete 3 documents' })
       .getByRole('button', { name: 'Delete 3 documents' })
       .click();
 
@@ -229,7 +228,7 @@ test('reports one aggregate outcome when one selected Move member fails', async 
     await openFixtureFolder(fixture);
     await selectEveryVisibleDocument();
     await pill().getByRole('button', { name: 'Move', exact: true }).click();
-    const dialog = page().locator('app-move-dialog');
+    const dialog = page().getByRole('dialog', { name: 'Move “3 documents”' });
     await expect(dialog).toBeVisible();
 
     // Simulate a transient/missing-member failure after the confirmation has
