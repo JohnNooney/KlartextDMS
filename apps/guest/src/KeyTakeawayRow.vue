@@ -10,6 +10,7 @@ import {
 } from '@klartext/bus-contract';
 import ActionItemOccurrenceRow from './ActionItemOccurrenceRow.vue';
 import {
+  collapsedOccurrencesLabel,
   formatOccurrenceDate,
   occurrenceListEntries,
 } from './occurrence-presentation';
@@ -100,8 +101,10 @@ const trackingFrom = computed(() =>
 );
 
 // A re-analysis keeps the schedule's original Document-date baseline (ADR
-// 0013). When that produces older Missed Occurrences, say where the history
-// came from rather than letting it read as user neglect.
+// 0013). The displayed Extraction date is only a proxy for detecting that
+// re-analysis — the Session carries no separate Document date — so the copy
+// anchors the exact history start at trackingFrom and explains the original
+// Document-date behavior without suppressing the note when the proxy matches.
 const documentDateExplanation = computed(() => {
   if (
     trackingFrom.value === null ||
@@ -111,7 +114,7 @@ const documentDateExplanation = computed(() => {
   ) {
     return null;
   }
-  return `Occurrence history starts ${formatOccurrenceDate(trackingFrom.value)}, the original Document date — re-analysis kept that history rather than starting it today.`;
+  return `Occurrence history starts ${formatOccurrenceDate(trackingFrom.value)}. Re-analysis keeps history from the original Document date rather than starting it today.`;
 });
 </script>
 
@@ -227,7 +230,7 @@ const documentDateExplanation = computed(() => {
                 class="rounded-kt-sm px-kt-2 py-kt-1 font-medium text-kt-accent hover:bg-kt-fill"
                 @click="showAllOccurrences = true"
               >
-                {{ entry.count }} more Occurrences · Show all
+                {{ collapsedOccurrencesLabel(entry.count) }}
               </button>
             </li>
             <ActionItemOccurrenceRow

@@ -13,6 +13,11 @@ export type OccurrenceListEntry =
   | { kind: 'occurrence'; key: string; occurrence: ActionItemOccurrence }
   | { kind: 'collapsed'; key: 'collapsed-occurrences'; count: number };
 
+/** The collapsed middle row's count copy, with correct Occurrence pluralization. */
+export function collapsedOccurrencesLabel(count: number): string {
+  return `${count} more ${count === 1 ? 'Occurrence' : 'Occurrences'} · Show all`;
+}
+
 export function occurrenceListEntries(
   occurrences: ActionItemOccurrence[],
   oldestUnfinishedDueDate: string | undefined,

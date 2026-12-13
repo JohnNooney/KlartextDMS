@@ -6,7 +6,7 @@ import { formatOccurrenceDate } from './occurrence-presentation';
 // One tracked Occurrence inside an Action Item row's progressive disclosure
 // (issue #190). Done Occurrences always carry their own Undo; only the
 // aggregate row's oldest unfinished Occurrence is actionable — every other
-// unfinished cycle is display-only (ADR 0013).
+// unfinished Occurrence is display-only (ADR 0013).
 const props = defineProps<{
   occurrence: ActionItemOccurrence;
   /** True only for the oldest unfinished Occurrence. */

@@ -177,12 +177,15 @@ describe('Guest Occurrence detail (issue #190)', () => {
     expect(wrapper.emitted('doneToggled')).toEqual([[item, false]]);
   });
 
-  it('explains that a re-analysis backlog comes from the original Document date', async () => {
-    const wrapper = mountPanel(monthlyState('2025-01-01'), new Date(2026, 9, 20));
+  it('uses trackingFrom as the history start in the re-analysis backlog explanation', async () => {
+    // extraction.createdAt is only the available re-analysis proxy; the copy
+    // anchors the visible history at trackingFrom (10 January), not at the
+    // first clamped Occurrence (25 January) or the Extraction date.
+    const wrapper = mountPanel(monthlyState('2025-01-10'), new Date(2026, 9, 20));
     await expandDetail(wrapper);
 
     expect(wrapper.text()).toContain(
-      'Occurrence history starts 1 January 2025, the original Document date — re-analysis kept that history rather than starting it today.',
+      'Occurrence history starts 10 January 2025. Re-analysis keeps history from the original Document date rather than starting it today.',
     );
   });
 });

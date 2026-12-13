@@ -69,7 +69,7 @@ test('the Guest expands a recurring item, marks its oldest Occurrence done, and 
     await undoOldest.click();
 
     // The targeted Undo reopens that Occurrence: it is actionable again as the
-    // oldest unfinished cycle, while later cycles remain display-only.
+    // oldest unfinished Occurrence, while later Occurrences remain display-only.
     await expect(markOldest).toBeVisible();
     await expect(
       row.locator('[data-occurrence-row]').getByText('Missed', { exact: true }).first(),
