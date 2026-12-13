@@ -91,6 +91,9 @@ async function clearSeededTaxState(): Promise<void> {
 // Host's attention overview — out of the card and its count, into the See
 // All sheet's collapsed Done group — with an Undo toast. Every simple mark
 // this file makes is un-marked again so the shared seeded state stays clean.
+// The tax-office Document is analyzed after load and its Overdue item can
+// re-sort the card when it lands, so every mark targets that item by text,
+// never "the first row", which can change under the click (#179).
 test('the Host hides a Done item and its Undo toast brings it back', async () => {
   await clearSeededTaxState();
   try {
@@ -125,6 +128,7 @@ test('the Host’s See All sheet keeps Done items in a collapsed group with un-m
 
     const firstRow = overview.locator('.attention-row', { hasText: taxItem.text });
     const target = (await firstRow.locator('.attention-text').textContent())!.trim();
+    await expect(firstRow).toBeVisible();
     await firstRow.getByRole('button', { name: 'Mark done' }).click();
     await expect(toast(page(), 'Marked done')).toBeVisible();
     await expect(overview.locator('.attention-row', { hasText: target })).toHaveCount(0);
@@ -139,7 +143,10 @@ test('the Host’s See All sheet keeps Done items in a collapsed group with un-m
 
     await doneToggle.click();
     await expect(doneToggle).toHaveAttribute('aria-expanded', 'true');
-    const doneRow = sheet.getByRole('listitem').filter({ hasText: target });
+    const doneRow = sheet
+      .getByRole('listitem')
+      .filter({ has: page().getByRole('button', { name: 'Mark not done' }) })
+      .filter({ hasText: target });
     await expect(doneRow).toBeVisible();
     await doneRow.getByRole('button', { name: 'Mark not done' }).click();
 

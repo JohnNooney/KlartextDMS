@@ -12,18 +12,30 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  // The pill's anchor — the viewer fills the PDF pane, so centring here
+  // keeps it over the PDF whether the insights lane shows or hides (#146).
+  position: relative;
 }
 
 // ---------- Chrome ----------
+// The chrome floats as a centred pill near the bottom of the pane on every
+// breakpoint — the reader toolbar is the only bar on top (issue #146).
+// Desktop anchors inside the pane; the mobile block overrides positioning
+// to viewport-fixed above the peeking sheet (issue #50).
 .pdf-chrome {
   display: flex;
   align-items: center;
   gap: 2px;
-  min-height: 44px;
-  padding: 0 kt.$kt-space-3;
-  border-bottom: 1px solid kt.$kt-border;
-  background: kt.$kt-surface;
-  flex-shrink: 0;
+  position: absolute;
+  left: 50%;
+  bottom: kt.$kt-space-5;
+  transform: translateX(-50%);
+  z-index: kt.$kt-z-chrome;
+  padding: 0 kt.$kt-space-1;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: kt.$kt-shadow-popover;
 }
 
 .icon-btn {
@@ -64,10 +76,6 @@
   margin: 0 6px;
 }
 
-.pdf-chrome-flex {
-  flex: 1;
-}
-
 // ---------- Large-document note ----------
 .pdf-large-warning {
   display: flex;
@@ -91,7 +99,9 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: kt.$kt-space-5;
+  // The extra bottom room lets a page's end scroll clear of the pill (#146).
+  padding: kt.$kt-space-5 kt.$kt-space-5
+    calc(#{kt.$kt-touch-target} + #{kt.$kt-space-6});
   background: kt.$kt-canvas;
 }
 
@@ -286,25 +296,11 @@
 
 // ---------- Mobile (≤768px): clear the peeking insights sheet (issue #50) ----------
 @media (max-width: 768px) {
-  // The chrome floats as a pill above the peeking sheet — the reader toolbar
-  // is the only bar on top. The raised sheet (the --kt-z-sheet layer) covers it.
+  // Same pill as desktop, but anchored to the viewport above the peeking
+  // sheet — the raised sheet (the --kt-z-sheet layer) covers it.
   .pdf-chrome {
     position: fixed;
-    left: 50%;
     bottom: calc(#{kt.$kt-sheet-peek-height} + env(safe-area-inset-bottom, 0px) + #{kt.$kt-space-3});
-    transform: translateX(-50%);
-    z-index: kt.$kt-z-chrome;
-    min-height: 0;
-    padding: 0 kt.$kt-space-1;
-    border-bottom: 0;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.88);
-    backdrop-filter: blur(20px) saturate(180%);
-    box-shadow: kt.$kt-shadow-popover;
-  }
-
-  .pdf-chrome-flex {
-    display: none;
   }
 
   // 44px touch targets at phone widths (issue #64); the trimmed padding and
