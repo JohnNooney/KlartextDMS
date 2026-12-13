@@ -19,15 +19,16 @@ import type {
  * assembled by the provider.
  *
  * `validateExtractionContent` is the canonical Zod validator the spec assigns
- * to the Guest's extraction pipeline. The wire schema uses one `anyOf`
- * variant per `timing.kind` so each kind's contract-required fields are
- * required at generation time; Zod still enforces what the wire schema
- * cannot express — foreign-`kind` field absence, the cross-field
- * required-conditionals (`documentTypeLabel` iff `OTHER`, `statusExplanation`
- * iff non-`COMPLETE`), the 200-word summary cap, BCP 47 `sourceLanguage`,
- * quote bounds, one-based `page`, and the list caps.
- * Model-emitted `null`s normalize to absent — shape fixups, not semantic
- * coercion; nothing else is repaired silently.
+ * to the Guest's extraction pipeline. The wire schema uses a root `anyOf` on
+ * `extractionStatus` plus one `anyOf` variant per `timing.kind`, so the
+ * status shape and each kind's contract-required fields are required at
+ * generation time. Zod still enforces what the wire schema cannot express —
+ * foreign-`kind` field absence, `documentTypeLabel` iff `OTHER`, exact
+ * conditional presence/absence, the 200-word summary cap, BCP 47
+ * `sourceLanguage`, quote bounds, one-based `page`, and the list caps.
+ * `anyOf` is not exclusive and unsupported keywords are silently ignored, so
+ * this audit remains load-bearing. Model-emitted `null`s normalize to absent —
+ * shape fixups, not semantic coercion; nothing else is repaired silently.
  */
 // One literal list per enum feeds both the wire schema and the Zod validator;
 // the `satisfies` pins them to the contract's union types so drift fails here.
@@ -57,100 +58,138 @@ const TIMING_KINDS = [
   'NONE',
 ] as const satisfies readonly ActionTimingKind[];
 
-export const extractionResponseSchema: SchemaRequest = {
-  type: 'object',
-  properties: {
-    documentType: {
-      type: 'string',
-      enum: [...DOCUMENT_TYPES],
-    },
-    documentTypeLabel: { type: 'string', nullable: true },
-    sourceLanguage: { type: 'string' },
-    plainEnglishSummary: { type: 'string' },
-    extractionStatus: {
-      type: 'string',
-      enum: [...EXTRACTION_STATUSES],
-    },
-    statusExplanation: { type: 'string', nullable: true },
-    actionItems: {
-      type: 'array',
-      minItems: 0,
-      maxItems: 6,
-      items: {
-        type: 'object',
-        properties: {
-          text: { type: 'string' },
-          sourceQuote: { type: 'string' },
-          page: { type: 'integer', minimum: 1, nullable: true },
-          timing: {
-            // One variant per kind: each declares and requires exactly the
-            // contract's fields for that kind, so a required field can no
-            // longer be omitted at generation time. Foreign-kind fields
-            // stay undeclared — Zod still audits for their absence.
-            anyOf: [
-              {
-                type: 'object',
-                properties: {
-                  kind: { type: 'string', enum: ['FIXED_DATE'] },
-                  dueDate: { type: 'string' },
-                },
-                required: ['kind', 'dueDate'],
-              },
-              {
-                type: 'object',
-                properties: {
-                  kind: { type: 'string', enum: ['RECURRING'] },
-                  cadence: { type: 'string', enum: [...CADENCES] },
-                  dayOfMonth: { type: 'integer', minimum: 1, maximum: 31, nullable: true },
-                  scheduleLabel: { type: 'string' },
-                },
-                required: ['kind', 'cadence', 'scheduleLabel'],
-              },
-              {
-                type: 'object',
-                properties: {
-                  kind: { type: 'string', enum: ['NOTICE_PERIOD'] },
-                  duration: { type: 'integer', minimum: 1 },
-                  unit: { type: 'string', enum: [...NOTICE_UNITS] },
-                  anchor: { type: 'string' },
-                },
-                required: ['kind', 'duration', 'unit', 'anchor'],
-              },
-              {
-                type: 'object',
-                properties: {
-                  kind: { type: 'string', enum: ['NONE'] },
-                },
-                required: ['kind'],
-              },
-            ],
-          },
-        },
-        required: ['text', 'sourceQuote', 'timing'],
-      },
-    },
-    keyTakeaways: {
-      type: 'array',
-      minItems: 0,
-      maxItems: 10,
-      items: {
-        type: 'object',
-        properties: {
-          text: { type: 'string' },
-          sourceQuote: { type: 'string' },
-          page: { type: 'integer', minimum: 1, nullable: true },
-        },
-        required: ['text', 'sourceQuote'],
-      },
-    },
+const sharedRootProperties = {
+  documentType: {
+    type: 'string',
+    enum: [...DOCUMENT_TYPES],
   },
-  required: [
-    'documentType',
-    'sourceLanguage',
-    'plainEnglishSummary',
-    'extractionStatus',
-    'actionItems',
-    'keyTakeaways',
+  documentTypeLabel: { type: 'string', nullable: true },
+  sourceLanguage: { type: 'string' },
+  plainEnglishSummary: { type: 'string' },
+} satisfies Record<string, SchemaRequest>;
+
+const actionItemsSchema: SchemaRequest = {
+  type: 'array',
+  minItems: 0,
+  maxItems: 6,
+  items: {
+    type: 'object',
+    properties: {
+      text: { type: 'string' },
+      sourceQuote: { type: 'string' },
+      page: { type: 'integer', minimum: 1, nullable: true },
+      timing: {
+        // One variant per kind: each declares and requires exactly the
+        // contract's fields for that kind, so a required field can no
+        // longer be omitted at generation time. Foreign-kind fields
+        // stay undeclared — Zod still audits for their absence.
+        anyOf: [
+          {
+            type: 'object',
+            properties: {
+              kind: { type: 'string', enum: ['FIXED_DATE'] },
+              dueDate: { type: 'string' },
+            },
+            required: ['kind', 'dueDate'],
+          },
+          {
+            type: 'object',
+            properties: {
+              kind: { type: 'string', enum: ['RECURRING'] },
+              cadence: { type: 'string', enum: [...CADENCES] },
+              dayOfMonth: { type: 'integer', minimum: 1, maximum: 31, nullable: true },
+              scheduleLabel: { type: 'string' },
+            },
+            required: ['kind', 'cadence', 'scheduleLabel'],
+          },
+          {
+            type: 'object',
+            properties: {
+              kind: { type: 'string', enum: ['NOTICE_PERIOD'] },
+              duration: { type: 'integer', minimum: 1 },
+              unit: { type: 'string', enum: [...NOTICE_UNITS] },
+              anchor: { type: 'string' },
+            },
+            required: ['kind', 'duration', 'unit', 'anchor'],
+          },
+          {
+            type: 'object',
+            properties: {
+              kind: { type: 'string', enum: ['NONE'] },
+            },
+            required: ['kind'],
+          },
+        ],
+      },
+    },
+    required: ['text', 'sourceQuote', 'timing'],
+  },
+};
+
+const keyTakeawaysSchema: SchemaRequest = {
+  type: 'array',
+  minItems: 0,
+  maxItems: 10,
+  items: {
+    type: 'object',
+    properties: {
+      text: { type: 'string' },
+      sourceQuote: { type: 'string' },
+      page: { type: 'integer', minimum: 1, nullable: true },
+    },
+    required: ['text', 'sourceQuote'],
+  },
+};
+
+const emptyListSchema: SchemaRequest = {
+  type: 'array',
+  minItems: 0,
+  maxItems: 0,
+};
+
+const sharedRequired = [
+  'documentType',
+  'sourceLanguage',
+  'plainEnglishSummary',
+  'extractionStatus',
+  'actionItems',
+  'keyTakeaways',
+];
+
+// A root anyOf is the only conditional mechanism the Gemini schema subset
+// supports. The cheap split is possible because the non-COMPLETE branch does
+// not repeat the timing grammar: both lists are constrained to empty arrays.
+// Per #175, `required` belongs inside each variant; the SDK drops it from an
+// anyOf node, and the variants therefore have no `type` on their parent.
+export const extractionResponseSchema: SchemaRequest = {
+  anyOf: [
+    {
+      type: 'object',
+      properties: {
+        ...sharedRootProperties,
+        extractionStatus: {
+          type: 'string',
+          enum: ['COMPLETE'],
+        },
+        actionItems: actionItemsSchema,
+        keyTakeaways: keyTakeawaysSchema,
+      },
+      required: [...sharedRequired],
+    },
+    {
+      type: 'object',
+      properties: {
+        ...sharedRootProperties,
+        extractionStatus: {
+          type: 'string',
+          enum: ['INSUFFICIENT_CONTENT', 'UNSUPPORTED_DOCUMENT'],
+        },
+        statusExplanation: { type: 'string' },
+        actionItems: emptyListSchema,
+        keyTakeaways: emptyListSchema,
+      },
+      required: [...sharedRequired, 'statusExplanation'],
+    },
   ],
 };
 
