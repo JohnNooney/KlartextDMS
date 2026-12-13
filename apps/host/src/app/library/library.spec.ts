@@ -978,7 +978,10 @@ describe('Library', () => {
       expect(dialog.querySelector('[data-testid="batch-excluded"]')?.textContent).toContain(
         "One selected document can't be re-analyzed",
       );
-      expect(dialog.querySelector('.list-toggle')?.textContent).toContain('Show 2 documents');
+      expect(dialog.querySelector('[data-testid="batch-excluded-toggle"]')?.textContent).toContain(
+        'Show 1 excluded document',
+      );
+      expect(dialog.querySelector('[data-testid="batch-members-toggle"]')?.textContent).toContain('Show 2 documents');
       expect(dialog.querySelector('[data-testid="batch-done-warning"]')).toBeTruthy();
       expect(dialog.querySelector<HTMLButtonElement>('.btn-primary')!.textContent).toContain('Re-analyze 2 documents');
     });

@@ -61,6 +61,7 @@ export class BatchReanalysisDialog {
   protected readonly largeBatch = LARGE_BATCH;
   private readonly picked = signal<BatchCriterion | null>(null);
   protected readonly listOpen = signal(false);
+  protected readonly excludedOpen = signal(false);
 
   protected readonly selected = computed<BatchCriterion | null>(() => {
     const candidates = this.candidates();

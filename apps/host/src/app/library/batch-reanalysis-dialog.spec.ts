@@ -208,9 +208,18 @@ describe('BatchReanalysisDialog — Library selection', () => {
     expect(h.el.querySelector('[data-testid="batch-excluded"]')!.textContent).toContain(
       "One selected document can't be re-analyzed",
     );
-    h.el.querySelector<HTMLButtonElement>('.list-toggle')!.click();
+    expect(h.el.querySelector('[data-testid="batch-excluded-list"]')).toBeNull();
+
+    h.el.querySelector<HTMLButtonElement>('[data-testid="batch-excluded-toggle"]')!.click();
     h.fixture.detectChanges();
-    const rows = [...h.el.querySelectorAll('.list-rows li')].map((li) => li.textContent!.trim());
+    expect(h.el.querySelector('[data-testid="batch-excluded-list"]')!.textContent).toContain('Gamma');
+
+    h.el.querySelector<HTMLButtonElement>('[data-testid="batch-members-toggle"]')!.click();
+    h.fixture.detectChanges();
+    const rows = [...h.el.querySelectorAll('[data-testid="batch-members-list"] li')].map((li) =>
+      li.textContent!.trim(),
+    );
+    expect(rows).toHaveLength(2);
     expect(rows[0]).toBe('Alpha');
     expect(rows[1]).toContain('Beta');
     expect(rows[1]).toContain('2 done');

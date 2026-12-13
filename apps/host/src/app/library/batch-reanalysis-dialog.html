@@ -20,11 +20,24 @@
       Klartext reads each eligible one again with the current analysis.
     </p>
 
-    @if (excluded().length; as excluded) {
+    @if (excluded().length; as excludedCount) {
       <p class="dialog-body" data-testid="batch-excluded">
-        {{ excluded === 1 ? 'One selected document can' : excluded + ' selected documents can' }}'t
+        {{ excludedCount === 1 ? 'One selected document can' : excludedCount + ' selected documents can' }}'t
         be re-analyzed — never analyzed or analysis already running — and won't be included.
       </p>
+      <div class="list">
+        <button type="button" class="list-toggle" data-testid="batch-excluded-toggle" [attr.aria-expanded]="excludedOpen()" (click)="excludedOpen.set(!excludedOpen())">
+          <svg class="chev" [class.is-open]="excludedOpen()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          {{ excludedOpen() ? 'Hide' : 'Show' }} {{ excludedCount === 1 ? '1 excluded document' : excludedCount + ' excluded documents' }}
+        </button>
+        @if (excludedOpen()) {
+          <ul class="list-rows" data-testid="batch-excluded-list">
+            @for (doc of excluded(); track doc.id) {
+              <li><span class="list-title" lang="de">{{ doc.title }}</span></li>
+            }
+          </ul>
+        }
+      </div>
     }
   } @else {
     <p class="dialog-body" data-testid="batch-scope">
@@ -59,12 +72,12 @@
 
   @if (members().length) {
     <div class="list">
-      <button type="button" class="list-toggle" [attr.aria-expanded]="listOpen()" (click)="listOpen.set(!listOpen())">
+      <button type="button" class="list-toggle" data-testid="batch-members-toggle" [attr.aria-expanded]="listOpen()" (click)="listOpen.set(!listOpen())">
         <svg class="chev" [class.is-open]="listOpen()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
         {{ listOpen() ? 'Hide' : 'Show' }} {{ plural(members().length) }}
       </button>
       @if (listOpen()) {
-        <ul class="list-rows">
+        <ul class="list-rows" data-testid="batch-members-list">
           @for (doc of members(); track doc.id) {
             <li>
               <span class="list-title" lang="de">{{ doc.title }}</span>
