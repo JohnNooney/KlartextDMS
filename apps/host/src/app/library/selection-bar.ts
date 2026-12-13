@@ -4,8 +4,8 @@ import type { DocumentRecord } from '../data/document';
 /**
  * The selection mode's bottom chrome (issue #193): a centred pill on desktop
  * with an on-demand picked-set popover, and a collapsed chip on phones that
- * expands into a bottom sheet. Move/Delete deliberately do not appear here yet
- * — they arrive with their own slice (#194).
+ * expands into a bottom sheet. Both presentations carry the hand-picked set's
+ * Re-analyze, Move and Delete actions (issues #193/#194).
  */
 @Component({
   selector: 'app-library-selection-bar',
@@ -28,6 +28,8 @@ export class LibrarySelectionBar {
   readonly allSelected = output<void>();
   readonly outdatedSelected = output<void>();
   readonly reanalyzeRequested = output<void>();
+  readonly moveRequested = output<void>();
+  readonly deleteRequested = output<void>();
 
   protected readonly desktopListOpen = signal(false);
   protected readonly phoneSheetOpen = signal(false);

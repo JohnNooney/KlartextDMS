@@ -19,6 +19,11 @@ import { UploadCancelledError, UploadPipeline, type UploadHandle } from '../data
 import { OpenDocument } from '../open-document';
 import { PageFocus } from '../page-focus';
 import { ToastService } from '../toasts/toast.service';
+import {
+  documentCountLabel,
+  runBestEffortDocumentOperation,
+  type DocumentOperationOutcome,
+} from './selected-documents';
 
 /**
  * Runtime Extraction Job state (issues #31/#32): `queued`/`running` come from
@@ -329,6 +334,62 @@ export class LibraryStore {
     }
   }
 
+  /**
+   * Library selection Move (issue #194): best-effort over every hand-picked
+   * Document, one aggregate toast, and a toast action that retries only the
+   * failed members. Successful members are never moved back.
+   */
+  async moveDocuments(
+    documentIds: readonly string[],
+    folderId: string | null,
+  ): Promise<DocumentOperationOutcome> {
+    if (documentIds.length === 0) return { succeeded: [], failed: [], total: 0 };
+    const targetAvailable = this.acceptsItems(folderId);
+    const outcome = await runBestEffortDocumentOperation(documentIds, async (documentId) => {
+      // Keep target rejection inside the per-member operation so the helper
+      // remains the single place that deduplicates and accounts for members.
+      if (!targetAvailable) throw new Error('Target folder is being deleted');
+      // A member that already landed at the target (for example through a
+      // live update after the picker snapshot) is done — not a write.
+      if (this.docById(documentId)?.folderId === folderId) return;
+      await this.repository.setFolder(documentId, folderId);
+    });
+    if (!targetAvailable) {
+      this.toasts.show({
+        tone: 'error',
+        title: 'Move failed',
+        body: 'That folder is being deleted.',
+      });
+      return outcome;
+    }
+    this.reportMoveOutcome(outcome, folderId);
+    return outcome;
+  }
+
+  /**
+   * Library selection Delete (issue #194): each member's Extraction Jobs are
+   * cancelled and its PDF, Extraction and metadata are torn down through the
+   * same pipeline as single-Document delete — but best-effort, with one
+   * aggregate outcome instead of a chain of per-Document confirmations/toasts.
+   */
+  async deleteDocuments(documentIds: readonly string[]): Promise<DocumentOperationOutcome> {
+    if (documentIds.length === 0) return { succeeded: [], failed: [], total: 0 };
+    const outcome = await runBestEffortDocumentOperation(documentIds, async (documentId) => {
+      // Match single-Document delete: an open reader leaves before teardown.
+      if (this.openDocument.docId() === documentId) this.close();
+      this.bus.cancelJobsFor(documentId);
+      await this.pipeline.delete(documentId);
+    });
+    for (const documentId of outcome.succeeded) {
+      this.failedDeletes.update((set) => without(set, documentId));
+    }
+    for (const documentId of outcome.failed) {
+      this.failedDeletes.update((set) => new Set(set).add(documentId));
+    }
+    this.reportDeleteOutcome(outcome);
+    return outcome;
+  }
+
   /** ⋮ → Download: `getBytes` → blob URL → anchor download (#16). */
   async download(documentId: string): Promise<void> {
     const doc = this.docById(documentId);
@@ -406,6 +467,44 @@ export class LibraryStore {
   /** Marks the startup sweep finished — the index is complete for loaded Documents. */
   markExtractionsLoaded(): void {
     this.extractionsLoaded.set(true);
+  }
+
+  private reportMoveOutcome(outcome: DocumentOperationOutcome, folderId: string | null): void {
+    const succeeded = outcome.succeeded.length;
+    const failed = outcome.failed.length;
+    if (failed === 0) {
+      this.toasts.show({ tone: 'success', title: `Moved ${documentCountLabel(succeeded)}` });
+      return;
+    }
+    const failedIds = [...outcome.failed];
+    this.toasts.show({
+      tone: 'error',
+      title: succeeded > 0 ? 'Move partially completed' : 'Move failed',
+      body: selectionFailureBody(succeeded, failed),
+      action: {
+        label: 'Retry failed',
+        run: () => void this.moveDocuments(failedIds, folderId),
+      },
+    });
+  }
+
+  private reportDeleteOutcome(outcome: DocumentOperationOutcome): void {
+    const succeeded = outcome.succeeded.length;
+    const failed = outcome.failed.length;
+    if (failed === 0) {
+      this.toasts.show({ tone: 'success', title: `Deleted ${documentCountLabel(succeeded)}` });
+      return;
+    }
+    const failedIds = [...outcome.failed];
+    this.toasts.show({
+      tone: 'error',
+      title: succeeded > 0 ? 'Delete partially completed' : 'Delete failed',
+      body: selectionFailureBody(succeeded, failed),
+      action: {
+        label: 'Retry failed',
+        run: () => void this.deleteDocuments(failedIds),
+      },
+    });
   }
 
   private startUpload(file: File, folderId: string | null): Promise<void> {
@@ -571,6 +670,12 @@ export class LibraryStore {
       return next;
     });
   }
+}
+
+function selectionFailureBody(succeeded: number, failed: number): string {
+  return `${documentCountLabel(succeeded)} succeeded; ${documentCountLabel(failed)} ${
+    failed === 1 ? 'needs' : 'need'
+  } retry.`;
 }
 
 function without(set: ReadonlySet<string>, value: string): ReadonlySet<string> {

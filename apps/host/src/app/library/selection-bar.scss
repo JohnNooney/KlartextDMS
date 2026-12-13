@@ -298,9 +298,13 @@
   .selection-sheet-foot {
     padding: kt.$kt-space-3;
     border-top: 1px solid kt.$kt-border;
+    display: flex;
+    gap: kt.$kt-space-2;
 
     .btn {
-      width: 100%;
+      flex: 1;
+      min-width: 0;
+      padding-inline: kt.$kt-space-2;
       justify-content: center;
     }
   }

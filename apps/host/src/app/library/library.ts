@@ -23,6 +23,7 @@ import { AttentionPanel } from './attention-panel';
 import { BatchProgressStrip } from './batch-progress-strip';
 import { BatchReanalysisDialog } from './batch-reanalysis-dialog';
 import { buildAttentionOverview, readyDocumentsInScope, type AttentionItem } from './attention-overview';
+import { documentCountLabel } from './selected-documents';
 import { DeleteDialog } from './delete-dialog';
 import { DocumentTile, type TileAction } from './document-tile';
 import { describeContents } from './folder-contents';
@@ -36,6 +37,7 @@ import { MoveDialog } from './move-dialog';
 import { RenameDialog } from './rename-dialog';
 import { SearchResults } from './search-results';
 import { LibrarySelectionBar } from './selection-bar';
+import { SelectionDeleteDialog } from './selection-delete-dialog';
 import { buildSearchResults, type DocumentSearchResult } from './library-search';
 import { UploadDialog } from './upload-dialog';
 import { LibraryStore } from './library.store';
@@ -54,6 +56,8 @@ type DialogState =
   | { kind: 'delete-folder'; folder: FolderRecord }
   | { kind: 'reanalyze' }
   | { kind: 'reanalyze-selected' }
+  | { kind: 'move-selected'; documents: readonly DocumentRecord[] }
+  | { kind: 'delete-selected'; documents: readonly DocumentRecord[] }
   | null;
 
 /**
@@ -86,6 +90,7 @@ type DialogState =
     ReminderDialog,
     SearchResults,
     LibrarySelectionBar,
+    SelectionDeleteDialog,
     MenuViewport,
   ],
   host: {
@@ -147,6 +152,7 @@ export class Library {
   protected readonly selectedDocuments = computed(() =>
     this.selectableDocuments().filter((doc) => this.picked().has(doc.id)),
   );
+  protected readonly documentCountLabel = documentCountLabel;
 
   /** Visible Re-analyze-eligible Outdated Extractions — the helper's replacement set. */
   protected readonly visibleOutdated = computed(() => {
@@ -488,7 +494,13 @@ export class Library {
     this.selecting.set(false);
     this.picked.set(new Set());
     const dialog = untracked(() => this.dialog());
-    if (dialog?.kind === 'reanalyze-selected') this.dialog.set(null);
+    if (
+      dialog?.kind === 'reanalyze-selected' ||
+      dialog?.kind === 'move-selected' ||
+      dialog?.kind === 'delete-selected'
+    ) {
+      this.dialog.set(null);
+    }
   }
 
   /** Escape exits selection mode, except while a modal is interpreting it as Cancel. */
@@ -520,6 +532,46 @@ export class Library {
     const started = this.batch.startSelected(documentIds);
     this.dialog.set(null);
     if (started) this.exitSelection();
+  }
+
+  /** The selection pill/sheet's Move action opens the shared Folder picker. */
+  protected openSelectedMove(): void {
+    const documents = [...this.selectedDocuments()];
+    if (documents.length === 0) return;
+    this.dialog.set({ kind: 'move-selected', documents });
+  }
+
+  /** The selection pill/sheet's Delete action opens the collective confirmation. */
+  protected openSelectedDelete(): void {
+    const documents = [...this.selectedDocuments()];
+    if (documents.length === 0) return;
+    this.dialog.set({ kind: 'delete-selected', documents });
+  }
+
+  /**
+   * The picker is Move's only confirmation. Committing exits selection mode
+   * immediately; the store's best-effort operation reports one aggregate
+   * outcome when the writes settle. Picking the current Folder is disabled in
+   * the picker and remains a no-op here if a stale commit slips through.
+   */
+  protected moveSelected(targetFolderId: string | null): void {
+    const state = this.dialog();
+    if (state?.kind !== 'move-selected') return;
+    if (targetFolderId === this.openDocument.folderId()) return;
+    const documentIds = state.documents.map((doc) => doc.id);
+    this.dialog.set(null);
+    this.exitSelection();
+    void this.store.moveDocuments(documentIds, targetFolderId);
+  }
+
+  /** Accepted collective Delete exits selection mode and runs best-effort. */
+  protected deleteSelected(): void {
+    const state = this.dialog();
+    if (state?.kind !== 'delete-selected') return;
+    const documentIds = state.documents.map((doc) => doc.id);
+    this.dialog.set(null);
+    this.exitSelection();
+    void this.store.deleteDocuments(documentIds);
   }
 
   protected openUpload(): void {

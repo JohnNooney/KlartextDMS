@@ -264,6 +264,8 @@
         (allSelected)="selectAllInView()"
         (outdatedSelected)="selectOutdatedInView()"
         (reanalyzeRequested)="openSelectedReanalyze()"
+        (moveRequested)="openSelectedMove()"
+        (deleteRequested)="openSelectedDelete()"
       />
     }
   </div>
@@ -352,6 +354,24 @@
           (closed)="closeDialog()"
         />
       }
+    }
+    @case ('move-selected') {
+      <app-move-dialog
+        [label]="documentCountLabel(dialog.documents.length)"
+        [actionLabel]="'Move ' + documentCountLabel(dialog.documents.length)"
+        [tree]="store.tree()"
+        [current]="openDocument.folderId()"
+        [disableCurrent]="true"
+        (moved)="moveSelected($event)"
+        (closed)="closeDialog()"
+      />
+    }
+    @case ('delete-selected') {
+      <app-selection-delete-dialog
+        [documents]="dialog.documents"
+        (confirmed)="deleteSelected()"
+        (closed)="closeDialog()"
+      />
     }
     @case ('delete-folder') {
       <app-folder-delete-dialog

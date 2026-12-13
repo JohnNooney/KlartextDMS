@@ -45,6 +45,18 @@
     <span class="selection-sep"></span>
     <button
       type="button"
+      class="btn btn-secondary"
+      [disabled]="count() === 0"
+      (click)="moveRequested.emit()"
+    >Move</button>
+    <button
+      type="button"
+      class="btn btn-danger"
+      [disabled]="count() === 0"
+      (click)="deleteRequested.emit()"
+    >Delete</button>
+    <button
+      type="button"
       class="btn btn-primary"
       [disabled]="count() === 0 || busy()"
       (click)="reanalyzeRequested.emit()"
@@ -119,6 +131,18 @@
           </ul>
         }
         <footer class="selection-sheet-foot">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            [disabled]="count() === 0"
+            (click)="moveRequested.emit()"
+          >Move</button>
+          <button
+            type="button"
+            class="btn btn-danger"
+            [disabled]="count() === 0"
+            (click)="deleteRequested.emit()"
+          >Delete</button>
           <button
             type="button"
             class="btn btn-primary"

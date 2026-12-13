@@ -5,6 +5,7 @@ import type { ComponentFixture } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { DocumentRecord, DocumentStatus } from '../data/document';
 import type { FolderRecord } from '../data/folder';
+import { buildFolderTree, type FolderTree } from '../data/folder-tree';
 import {
   BatchReanalysis,
   type BatchCandidates,
@@ -56,7 +57,7 @@ class FakeStore {
   readonly deepDocumentCount = signal(0);
   readonly visibleFolders = signal<never[]>([]);
   readonly failedFolderDeletes = signal<ReadonlySet<string>>(new Set());
-  readonly tree = signal({ folders: [], documents: [] });
+  readonly tree = signal<FolderTree>({ folders: [], documents: [] });
   folderNode = vi.fn(() => undefined);
   nameTaken = vi.fn(() => false);
   moveBlockedIds = vi.fn(() => new Set<string>());
@@ -85,8 +86,10 @@ class FakeStore {
   removeFailed = vi.fn(async () => {});
   rename = vi.fn(async () => {});
   move = vi.fn(async () => {});
+  moveDocuments = vi.fn(async () => ({ succeeded: [], failed: [], total: 0 }));
   download = vi.fn(async () => {});
   confirmDelete = vi.fn(async () => {});
+  deleteDocuments = vi.fn(async () => ({ succeeded: [], failed: [], total: 0 }));
   retryDelete = vi.fn(async () => {});
   open = vi.fn();
   openAt = vi.fn();
@@ -689,6 +692,8 @@ describe('Library', () => {
       record('ready', { id: 'd-c', title: 'Gamma' }),
     ];
 
+    const treeWith = (...records: FolderRecord[]): FolderTree => buildFolderTree(records, []);
+
     async function browsing(docs: DocumentRecord[]) {
       const h = await setup();
       h.store.documents.set(docs);
@@ -715,6 +720,19 @@ describe('Library', () => {
       h.el.querySelectorAll<HTMLElement>('app-document-tile')[index]!;
     const pill = (h: Awaited<ReturnType<typeof setup>>) =>
       h.el.querySelector<HTMLElement>('[data-testid="selection-pill"]');
+
+    function selectAll(h: Awaited<ReturnType<typeof setup>>): void {
+      [...pill(h)!.querySelectorAll<HTMLButtonElement>('.selection-helpers button')]
+        .find((b) => b.textContent!.includes('Select all in this view'))!
+        .click();
+      h.fixture.detectChanges();
+    }
+
+    function pillAction(h: Awaited<ReturnType<typeof setup>>, label: string): HTMLButtonElement {
+      return [...pill(h)!.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent!.trim() === label,
+      )!;
+    }
 
     it('⋯ → Select documents enters the mode; tile clicks toggle instead of opening and ⋯/drag are suspended', async () => {
       const h = await browsing(docs3());
@@ -947,7 +965,131 @@ describe('Library', () => {
       const sheet = h.el.querySelector<HTMLElement>('[data-testid="selection-sheet"]')!;
       expect(sheet.textContent).toContain('Select all in this view');
       expect(sheet.textContent).toContain('Select outdated');
-      expect(sheet.querySelector<HTMLButtonElement>('.selection-sheet-foot .btn-primary')!.textContent).toContain('Re-analyze');
+      const actions = [...sheet.querySelectorAll<HTMLButtonElement>('.selection-sheet-foot .btn')].map(
+        (button) => button.textContent!.trim(),
+      );
+      expect(actions).toEqual(['Move', 'Delete', 'Re-analyze']);
+    });
+
+    it('selection Move labels the shared Folder picker for N Documents and disables the current root', async () => {
+      const h = await browsing(docs3());
+      h.store.tree.set(treeWith(folder('f-target', 'Target', null)));
+      h.fixture.detectChanges();
+      enterFromToolbar(h);
+      selectAll(h);
+
+      pillAction(h, 'Move').click();
+      h.fixture.detectChanges();
+
+      const dialog = h.el.querySelector<HTMLElement>('app-move-dialog')!;
+      expect(dialog.querySelector('h2')?.textContent).toContain('Move “3 documents”');
+      const root = [...dialog.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((row) =>
+        row.textContent!.includes('Documents'),
+      )!;
+      expect(root.disabled).toBe(true);
+      const commit = dialog.querySelector<HTMLButtonElement>('.dialog-foot .btn-primary')!;
+      expect(commit.textContent).toContain('Move 3 documents');
+      expect(commit.disabled).toBe(true);
+    });
+
+    it('selection Move disables the current Folder, then accepted moves exit the mode', async () => {
+      const h = await browsing(docs3());
+      h.openDocument.folderId.set('f-current');
+      h.store.tree.set(
+        treeWith(
+          folder('f-current', 'Current', null),
+          folder('f-child', 'Child', 'f-current'),
+          folder('f-target', 'Target', null),
+        ),
+      );
+      h.fixture.detectChanges();
+      enterFromToolbar(h);
+      selectAll(h);
+      pillAction(h, 'Move').click();
+      h.fixture.detectChanges();
+
+      const dialog = h.el.querySelector<HTMLElement>('app-move-dialog')!;
+      const rows = [...dialog.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+      const current = rows.find((row) => row.textContent!.includes('Current'))!;
+      const child = rows.find((row) => row.textContent!.includes('Child'))!;
+      const target = rows.find((row) => row.textContent!.includes('Target'))!;
+      const commit = () => dialog.querySelector<HTMLButtonElement>('.dialog-foot .btn-primary')!;
+      expect(current.disabled).toBe(true);
+      // Only the current Folder itself is unavailable — its descendants are valid Document destinations.
+      expect(child.disabled).toBe(false);
+      expect(target.disabled).toBe(false);
+      expect(commit().disabled).toBe(true);
+
+      target.click();
+      h.fixture.detectChanges();
+      expect(commit().disabled).toBe(false);
+      commit().click();
+      h.fixture.detectChanges();
+
+      expect(h.store.moveDocuments).toHaveBeenCalledWith(['d-a', 'd-b', 'd-c'], 'f-target');
+      expect(h.el.querySelector('app-move-dialog')).toBeNull();
+      expect(pill(h)).toBeNull();
+    });
+
+    it('the collective Delete confirmation shows count, expandable titles, permanent PDFs and Extractions, and one action', async () => {
+      const h = await browsing(docs3());
+      enterFromToolbar(h);
+      selectAll(h);
+      pillAction(h, 'Delete').click();
+      h.fixture.detectChanges();
+
+      const dialog = h.el.querySelector<HTMLElement>('app-selection-delete-dialog')!;
+      expect(dialog.querySelector('h2')?.textContent).toContain('Delete 3 documents');
+      expect(dialog.textContent).toContain(
+        'This permanently deletes the PDFs and Extractions of 3 documents.',
+      );
+      const list = dialog.querySelector<HTMLDetailsElement>('[data-testid="selection-delete-list"]')!;
+      expect(list.querySelector('summary')?.textContent).toContain('Show 3 document titles');
+      expect(list.open).toBe(false);
+      list.querySelector('summary')!.click();
+      h.fixture.detectChanges();
+      expect(list.open).toBe(true);
+      expect([...list.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+        'Alpha',
+        'Beta',
+        'Gamma',
+      ]);
+      expect(dialog.querySelector('input')).toBeNull();
+      expect(dialog.querySelector<HTMLButtonElement>('.btn-danger')?.textContent).toContain(
+        'Delete 3 documents',
+      );
+    });
+
+    it('cancelling selection Move or Delete preserves the pick', async () => {
+      const h = await browsing(docs3());
+      enterFromToolbar(h);
+      selectAll(h);
+
+      for (const action of ['Move', 'Delete']) {
+        pillAction(h, action).click();
+        h.fixture.detectChanges();
+        const selector = action === 'Move' ? 'app-move-dialog' : 'app-selection-delete-dialog';
+        expect(h.el.querySelector(selector)).toBeTruthy();
+        h.el.querySelector<HTMLButtonElement>(`${selector} .dialog-foot .btn-secondary`)!.click();
+        h.fixture.detectChanges();
+        expect(h.el.querySelector(selector)).toBeNull();
+        expect(pill(h)?.textContent).toContain('3 selected');
+      }
+    });
+
+    it('accepted selection Delete calls the collective store operation, exits, and clears', async () => {
+      const h = await browsing(docs3());
+      enterFromToolbar(h);
+      selectAll(h);
+      pillAction(h, 'Delete').click();
+      h.fixture.detectChanges();
+
+      h.el.querySelector<HTMLButtonElement>('app-selection-delete-dialog .btn-danger')!.click();
+      h.fixture.detectChanges();
+
+      expect(h.store.deleteDocuments).toHaveBeenCalledWith(['d-a', 'd-b', 'd-c']);
+      expect(h.el.querySelector('app-selection-delete-dialog')).toBeNull();
+      expect(pill(h)).toBeNull();
     });
 
     async function openSelectedDialog(h: Awaited<ReturnType<typeof setup>>, docs: DocumentRecord[]) {
