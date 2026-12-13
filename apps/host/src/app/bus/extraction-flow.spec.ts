@@ -1086,6 +1086,46 @@ describe('ExtractionFlow — Action Item Done marks (issues #144/#188/#189)', ()
     expect(state.doneOccurrences[oldest]).toBeDefined();
   });
 
+  it('the Host explicit per-Occurrence Undo removes that date while aggregate Undo removes the latest Done Occurrence', async () => {
+    const repository = new FakeDocumentRepository();
+    const today = localIso(new Date());
+    const latest = nextOccurrence(25, today);
+    const seedDay = new Date();
+    seedDay.setDate(seedDay.getDate() - 40);
+    const earliest = nextOccurrence(25, localIso(seedDay));
+    const monthlyState = canonicalMonthly(25, earliest, {
+      [earliest]: '2026-10-01T08:00:00.000Z',
+      [latest]: '2026-10-20T08:00:00.000Z',
+    });
+    const doc = await repository.seed({
+      status: 'ready',
+      actionItemStates: { ai_rent: monthlyState },
+    });
+    const { extractions, flow, tick } = setup(repository);
+    extractions.records.set(doc.id, recurringRecord(doc.id));
+    tick();
+    await flush();
+
+    await flow.setActionItemDone(doc.id, 'ai_rent', false, earliest);
+    tick();
+    await flush();
+
+    let state = repository.records.get(doc.id)!.actionItemStates?.['ai_rent'];
+    if (!state || !('doneOccurrences' in state)) throw new Error('expected monthly state');
+    expect(state.doneOccurrences[earliest]).toBeUndefined();
+    expect(state.doneOccurrences[latest]).toEqual({ doneAt: '2026-10-20T08:00:00.000Z' });
+
+    await flow.setActionItemDone(doc.id, 'ai_rent', false);
+    tick();
+    await flush();
+
+    state = repository.records.get(doc.id)!.actionItemStates?.['ai_rent'];
+    if (!state || !('doneOccurrences' in state)) throw new Error('expected monthly state');
+    expect(state.doneOccurrences[latest]).toBeUndefined();
+    expect(repository.calls).toContain(`action-item-occurrence:${doc.id}:ai_rent:${earliest}`);
+    expect(repository.calls).toContain(`action-item-occurrence:${doc.id}:ai_rent:${latest}`);
+  });
+
   it('an unchanged schedule retains sparse Done history when its Extraction is saved again', async () => {
     const repository = new FakeDocumentRepository();
     const id = monthlyId();

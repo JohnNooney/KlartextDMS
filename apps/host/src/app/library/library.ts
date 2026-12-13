@@ -607,9 +607,9 @@ export class Library {
     );
   }
 
-  /** A mark-done check or a Done row's un-mark (issue #144) — the flow owns the write and the toast. */
-  protected toggleDone(item: AttentionItem, done: boolean): void {
-    void this.flow.setActionItemDone(item.documentId, item.id, done);
+  /** A row's aggregate or expanded per-Occurrence Done action (issues #144/#191) — the flow owns the write and the toast. */
+  protected toggleDone(item: AttentionItem, done: boolean, occurrenceDueDate?: string): void {
+    void this.flow.setActionItemDone(item.documentId, item.id, done, occurrenceDueDate);
   }
 
   protected openFolder(folderId: string | null): void {

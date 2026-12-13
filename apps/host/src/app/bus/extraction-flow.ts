@@ -298,20 +298,23 @@ export class ExtractionFlow implements HostBusProbe {
   }
 
   /**
-   * The attention overview's Mark done / un-mark (issue #144): the same
+   * The attention overview's Mark done / un-mark (issues #144/#191): the same
    * write path the Bus request takes, plus the Host-facing Undo toast a
-   * successful mark shows.
+   * successful mark shows. Expanded Occurrence detail passes an explicit date;
+   * an aggregate row resolves its oldest unfinished or latest Done target.
    */
   async setActionItemDone(
     documentId: string,
     actionItemId: string,
     done: boolean,
+    explicitOccurrenceDueDate?: string,
   ): Promise<void> {
     const succeeded = await this.enqueueDoneWrite(documentId, () => {
-      // Resolve inside the serialized write: a rapid second aggregate mark
-      // must see the first write's state before choosing the next oldest
-      // unfinished Occurrence.
-      const occurrenceDueDate = this.occurrenceTarget(documentId, actionItemId, done);
+      // Resolve an aggregate write inside the serialized write: a rapid second
+      // mark must see the first write's state before choosing the next oldest
+      // unfinished Occurrence. Expanded detail instead passes its explicit date.
+      const occurrenceDueDate =
+        explicitOccurrenceDueDate ?? this.occurrenceTarget(documentId, actionItemId, done);
       return this.persistActionItemDone(documentId, actionItemId, done, occurrenceDueDate);
     });
     if (succeeded && done) {

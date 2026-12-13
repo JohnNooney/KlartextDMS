@@ -146,7 +146,7 @@ class FakeBatch {
 async function setup() {
   const store = new FakeStore();
   const openDocument = new FakeOpenDocument();
-  const flow = { retryRequested: vi.fn(() => true) };
+  const flow = { retryRequested: vi.fn(() => true), setActionItemDone: vi.fn(async () => {}) };
   const reminders = { draft: signal(null), open: vi.fn(), close: vi.fn() };
   const batch = new FakeBatch();
   Object.assign(URL, {
@@ -1249,6 +1249,68 @@ describe('Library', () => {
       const deep = [...sheet.querySelectorAll('.sheet-row')].find((r) => r.textContent!.includes('Give notice in writing'))!;
       expect(deep.querySelector('.sheet-doc')!.textContent).toContain('Mietvertrag · Wohnung / Mietverträge');
       expect(deep.querySelector('.sheet-page')!.textContent).toBe('p. 3');
+    });
+
+    it('routes an expanded Occurrence Mark done through the serialized flow with its date', async () => {
+      const { fixture, store, flow, el } = await withAttention();
+      const doc = record('ready', {
+        id: 'd-month',
+        title: 'Tenancy',
+        folderId: null,
+        actionItemStates: {
+          'ai-month': {
+            trackingFrom: '2024-01-01',
+            scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+            doneOccurrences: {},
+          },
+        },
+      });
+      store.documents.set([doc]);
+      store.visible.set([doc]);
+      store.deepDocumentCount.set(1);
+      store.extractionsByDocId.set(
+        new Map([
+          [
+            'd-month',
+            extractionFor('d-month', [
+              {
+                id: 'ai-month',
+                text: 'Pay rent',
+                sourceQuote: 'Miete',
+                page: 2,
+                timing: {
+                  kind: 'RECURRING',
+                  cadence: 'MONTHLY',
+                  dayOfMonth: 25,
+                  scheduleLabel: 'Monthly by the 25th',
+                },
+              },
+            ]),
+          ],
+        ]),
+      );
+      fixture.detectChanges();
+
+      seeAll(el)!.click();
+      fixture.detectChanges();
+      const row = [...panel(el)!.querySelectorAll<HTMLElement>('li')].find((entry) =>
+        entry.textContent!.includes('Pay rent'),
+      )!;
+      row.querySelector<HTMLButtonElement>('.sheet-occurrences-toggle')!.click();
+      fixture.detectChanges();
+      const mark = [...row.querySelectorAll<HTMLButtonElement>('[data-occurrence-row] button')].find(
+        (button) => button.textContent!.trim().startsWith('Mark '),
+      )!;
+      expect(mark.textContent!.trim()).toBe('Mark 25 January 2024 done');
+      mark.click();
+      fixture.detectChanges();
+
+      expect(flow.setActionItemDone).toHaveBeenCalledWith(
+        'd-month',
+        'ai-month',
+        true,
+        '2024-01-25',
+      );
     });
 
     it('/ stays out of the search field while the sheet is open (issue #150)', async () => {

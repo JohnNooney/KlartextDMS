@@ -56,7 +56,12 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M12 13v4M10 15h4"/></svg>
           </button>
           <button type="button" class="attention-hit" (click)="open(row.item)">
-            <span class="attention-text">{{ row.item.text }}</span>
+            <span class="attention-copy">
+              <span class="attention-text">{{ row.item.text }}</span>
+              @if (row.summary) {
+                <span class="attention-subline">{{ row.summary }}</span>
+              }
+            </span>
             @if (row.when) {
               <span class="attention-when" [attr.data-urgency]="row.key">{{ row.when }}</span>
             }
@@ -119,6 +124,12 @@
                     <span class="sheet-doc"><span lang="de">{{ item.documentTitle }}</span>@if (item.path) { · <span lang="de">{{ item.path }}</span>}@if (item.page) { · <span class="sheet-page">p. {{ item.page }}</span>}</span>
                   </span>
                 </button>
+                @if (item.occurrences.length) {
+                  <ng-container
+                    [ngTemplateOutlet]="occurrenceDetail"
+                    [ngTemplateOutletContext]="{ $implicit: item }"
+                  />
+                }
               </li>
             }
           </ul>
@@ -149,6 +160,12 @@
                       <span class="sheet-doc"><span lang="de">{{ item.documentTitle }}</span>@if (item.path) { · <span lang="de">{{ item.path }}</span>}@if (item.page) { · <span class="sheet-page">p. {{ item.page }}</span>}</span>
                     </span>
                   </span>
+                  @if (item.occurrences.length) {
+                    <ng-container
+                      [ngTemplateOutlet]="occurrenceDetail"
+                      [ngTemplateOutletContext]="{ $implicit: item }"
+                    />
+                  }
                 </li>
               }
             </ul>
@@ -156,5 +173,65 @@
         </section>
       }
     </div>
+
+    <!-- Shared Occurrence progressive disclosure (issue #191): the aggregate
+         Action Item row remains the unit; detail always starts collapsed. -->
+    <ng-template #occurrenceDetail let-item>
+      <div class="sheet-occurrences" data-occurrence-detail>
+        <button
+          type="button"
+          class="sheet-occurrences-toggle"
+          [attr.aria-expanded]="occurrencesOpen(item)"
+          (click)="toggleOccurrences(item)"
+        >
+          <svg class="chevron" [class.is-open]="occurrencesOpen(item)" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          Occurrence detail
+        </button>
+        @if (occurrencesOpen(item)) {
+          <div class="sheet-occurrences-body">
+            @if (documentDateExplanation(item); as explanation) {
+              <p class="sheet-occurrences-note">{{ explanation }}</p>
+            }
+            <ol class="sheet-occurrence-list">
+              @for (entry of occurrenceEntries(item); track entry.key) {
+                @if (entry.kind === 'collapsed') {
+                  <li class="sheet-occurrence-collapsed">
+                    <button type="button" (click)="showAllOccurrences(item)">
+                      {{ collapsedOccurrencesLabel(entry.count) }}
+                    </button>
+                  </li>
+                } @else {
+                  <li class="sheet-occurrence-row" data-occurrence-row [attr.data-state]="entry.occurrence.state">
+                    <time [attr.datetime]="entry.occurrence.dueDate">{{ occurrenceDate(entry.occurrence) }}</time>
+                    <span class="sheet-occurrence-state" data-occurrence-state [attr.data-state]="entry.occurrence.state">
+                      {{ occurrenceStateLabels[entry.occurrence.state] }}
+                    </span>
+                    <span class="sheet-occurrence-spacer" aria-hidden="true"></span>
+                    @if (entry.occurrence.state === 'done') {
+                      <button
+                        type="button"
+                        class="sheet-occurrence-action"
+                        [attr.aria-label]="'Undo ' + occurrenceDate(entry.occurrence)"
+                        (click)="undoOccurrence(item, entry.occurrence.dueDate)"
+                      >
+                        Undo
+                      </button>
+                    } @else if (isOldestUnfinished(item, entry.occurrence)) {
+                      <button
+                        type="button"
+                        class="sheet-occurrence-action"
+                        (click)="markOccurrenceDone(item, entry.occurrence.dueDate)"
+                      >
+                        Mark {{ occurrenceDate(entry.occurrence) }} done
+                      </button>
+                    }
+                  </li>
+                }
+              }
+            </ol>
+          </div>
+        }
+      </div>
+    </ng-template>
   </div>
 }

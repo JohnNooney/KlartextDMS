@@ -1,4 +1,14 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, DestroyRef, inject, input, output, signal, viewChild } from '@angular/core';
+import {
+  collapsedOccurrencesLabel,
+  formatOccurrenceDate,
+  localIsoDate,
+  occurrenceListEntries,
+  type ActionItemOccurrence,
+  type ActionItemOccurrenceState,
+  type OccurrenceListEntry,
+} from '@klartext/bus-contract';
 import type { AttentionGroup, AttentionGroupKey, AttentionItem } from './attention-overview';
 import { ModalSurface } from './modal-surface';
 import { Sheet, type SheetDetent } from '../sheet';
@@ -23,8 +33,10 @@ const MOBILE_MEDIA_QUERY = '(max-width: 768px)';
 interface CardItem {
   item: AttentionItem;
   key: AttentionGroupKey;
-  /** The card's short trailing timing: "Overdue", "In 3 days", "" for undated. */
+  /** The card's short trailing timing: "Overdue", "2 missed", "In 3 days", "" for undated. */
   when: string;
+  /** The aggregate monthly summary beneath the Action Item text; `null` outside tracked monthly timing. */
+  summary: string | null;
 }
 
 /**
@@ -39,7 +51,7 @@ interface CardItem {
   selector: 'app-attention-panel',
   templateUrl: './attention-panel.html',
   styleUrls: ['./attention-panel.scss', '../sheet.scss'],
-  imports: [ModalSurface, Sheet, SheetHandle],
+  imports: [ModalSurface, NgTemplateOutlet, Sheet, SheetHandle],
 })
 export class AttentionPanel {
   private readonly sheet = viewChild(Sheet);
@@ -51,8 +63,8 @@ export class AttentionPanel {
   readonly itemOpened = output<AttentionItem>();
   /** A row's "Add reminder" affordance (issue #122) — the Library opens the dialog. */
   readonly reminderRequested = output<AttentionItem>();
-  /** A row's mark-done check or a Done row's un-mark (issue #144). */
-  readonly doneToggled = output<{ item: AttentionItem; done: boolean }>();
+  /** A row's aggregate mark/un-mark, or one expanded Occurrence's targeted Mark done/Undo (issues #144/#191). */
+  readonly doneToggled = output<{ item: AttentionItem; done: boolean; occurrenceDueDate?: string }>();
 
   protected readonly expanded = signal(true);
   protected readonly sheetOpen = signal(false);
@@ -60,7 +72,15 @@ export class AttentionPanel {
   protected readonly sheetDetent = signal('medium');
   protected readonly detents = ATTENTION_DETENTS;
   protected readonly doneOpen = signal(false);
+  /** Progressive-disclosure state keyed by Document + Action Item; every detail starts collapsed. */
+  private readonly occurrenceDetailOpen = signal<Record<string, boolean>>({});
+  private readonly occurrenceShowAll = signal<Record<string, boolean>>({});
   protected readonly toggle = (open: boolean): boolean => !open;
+  protected readonly occurrenceStateLabels: Record<ActionItemOccurrenceState, string> = {
+    done: 'Done',
+    missed: 'Missed',
+    pending: 'Pending',
+  };
   /** Phone presentation (≤768px): the Count banner replaces the card's item rows. */
   protected readonly mobile = signal(false);
 
@@ -97,13 +117,22 @@ export class AttentionPanel {
 
   protected readonly cardItems = computed<CardItem[]>(() =>
     this.groups()
-      .flatMap((group) => group.items.map((item) => ({ item, key: group.key, when: cardTiming(group.key, item) })))
+      .flatMap((group) =>
+        group.items.map((item) => ({
+          item,
+          key: group.key,
+          when: cardTiming(group.key, item),
+          summary: aggregateOccurrenceSummary(item),
+        })),
+      )
       .slice(0, CARD_ITEMS),
   );
 
-  /** See All opens the sheet at medium — every open rests there (issue #153). */
+  /** See All opens the sheet at medium with every Occurrence detail collapsed (issues #153/#191). */
   protected showSheet(): void {
     this.sheetDetent.set('medium');
+    this.occurrenceDetailOpen.set({});
+    this.occurrenceShowAll.set({});
     this.sheetOpen.set(true);
   }
 
@@ -118,18 +147,149 @@ export class AttentionPanel {
   }
 
   protected markDone(item: AttentionItem): void {
+    if (this.markingFinalUnfinishedOccurrence(item, item.oldestUnfinishedOccurrence?.dueDate)) {
+      this.collapseOccurrenceDetail(item);
+    }
     this.doneToggled.emit({ item, done: true });
   }
 
   protected unmarkDone(item: AttentionItem): void {
+    // A Done row leaves its group on aggregate Undo; the re-rendered pending
+    // row's progressive detail starts collapsed again.
+    this.collapseOccurrenceDetail(item);
     this.doneToggled.emit({ item, done: false });
+  }
+
+  protected occurrencesOpen(item: AttentionItem): boolean {
+    return this.occurrenceDetailOpen()[this.occurrenceKey(item)] === true;
+  }
+
+  protected toggleOccurrences(item: AttentionItem): void {
+    const key = this.occurrenceKey(item);
+    this.occurrenceDetailOpen.update((open) => ({ ...open, [key]: open[key] !== true }));
+  }
+
+  protected occurrenceEntries(item: AttentionItem): OccurrenceListEntry[] {
+    return occurrenceListEntries(
+      item.occurrences,
+      item.oldestUnfinishedOccurrence?.dueDate,
+      this.occurrenceShowAll()[this.occurrenceKey(item)] === true,
+    );
+  }
+
+  protected showAllOccurrences(item: AttentionItem): void {
+    const key = this.occurrenceKey(item);
+    this.occurrenceShowAll.update((shown) => ({ ...shown, [key]: true }));
+  }
+
+  protected isOldestUnfinished(item: AttentionItem, occurrence: ActionItemOccurrence): boolean {
+    return occurrence.dueDate === item.oldestUnfinishedOccurrence?.dueDate;
+  }
+
+  protected occurrenceDate(occurrence: ActionItemOccurrence): string {
+    return formatOccurrenceDate(occurrence.dueDate);
+  }
+
+  protected collapsedOccurrencesLabel(count: number): string {
+    return collapsedOccurrencesLabel(count);
+  }
+
+  /** The shared re-analysis backlog explanation — anchored at trackingFrom, as in the Guest. */
+  protected documentDateExplanation(item: AttentionItem): string | null {
+    if (
+      item.trackingFrom === null ||
+      item.trackingFrom >= item.extractionDateIso ||
+      item.missedCount === 0
+    ) {
+      return null;
+    }
+    return `Occurrence history starts ${formatOccurrenceDate(item.trackingFrom)}. Re-analysis keeps history from the original Document date rather than starting it today.`;
+  }
+
+  protected markOccurrenceDone(item: AttentionItem, occurrenceDueDate: string): void {
+    if (this.markingFinalUnfinishedOccurrence(item, occurrenceDueDate)) {
+      this.collapseOccurrenceDetail(item);
+    }
+    this.doneToggled.emit({ item, done: true, occurrenceDueDate });
+  }
+
+  protected undoOccurrence(item: AttentionItem, occurrenceDueDate: string): void {
+    this.doneToggled.emit({ item, done: false, occurrenceDueDate });
+  }
+
+  private markingFinalUnfinishedOccurrence(
+    item: AttentionItem,
+    occurrenceDueDate: string | undefined,
+  ): boolean {
+    return (
+      occurrenceDueDate !== undefined &&
+      !item.occurrences.some(
+        (occurrence) => occurrence.state !== 'done' && occurrence.dueDate !== occurrenceDueDate,
+      )
+    );
+  }
+
+  private collapseOccurrenceDetail(item: AttentionItem): void {
+    const key = this.occurrenceKey(item);
+    this.occurrenceDetailOpen.update((open) => ({ ...open, [key]: false }));
+    this.occurrenceShowAll.update((shown) => ({ ...shown, [key]: false }));
+  }
+
+  private occurrenceKey(item: AttentionItem): string {
+    return `${item.documentId}:${item.id}`;
   }
 }
 
 function cardTiming(key: AttentionGroupKey, item: AttentionItem): string {
+  const oldest = item.oldestUnfinishedOccurrence;
+  if (oldest) {
+    // A tracked monthly row's trailing timing names the aggregate's driving
+    // Occurrence: missed backlog count, relative inside the week, then date.
+    const today = localIsoDate(new Date());
+    if (oldest.dueDate < today) {
+      return item.missedCount > 1 ? `${item.missedCount} missed` : 'Overdue';
+    }
+    const days = daysBetweenIso(today, oldest.dueDate);
+    if (days === 0) return 'Today';
+    if (days === 1) return 'Tomorrow';
+    if (days <= 7) return `In ${days} days`;
+    return shortOccurrenceDate(oldest.dueDate);
+  }
   if (key === 'overdue') return 'Overdue';
   if (!item.timingLabel) return '';
-  // A near monthly item reads "Due in 3 days · Monthly by the 25th" — the card keeps the date part.
+  // A near fixed-date item reads "Due in 3 days" — the card keeps the date part.
   const label = (key === 'thisWeek' ? item.timingLabel.split(' · ')[0] : item.timingLabel).replace(/^Due /, '');
   return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+/** The card row's aggregate monthly sublabel — never one row or expansion per Occurrence. */
+function aggregateOccurrenceSummary(item: AttentionItem): string | null {
+  if (item.occurrences.length === 0) return null;
+  const oldest = item.oldestUnfinishedOccurrence;
+  const schedule = item.scheduleLabel ? ` · ${item.scheduleLabel}` : '';
+  if (!oldest) return `All tracked Occurrences done${schedule}`;
+  const short = shortOccurrenceDate(oldest.dueDate);
+  if (item.missedCount > 0) {
+    const base =
+      item.missedCount === 1
+        ? `Missed ${short}`
+        : `${item.missedCount} missed · oldest ${short}`;
+    return `${base}${schedule}`;
+  }
+  if (oldest.dueDate === localIsoDate(new Date())) return `Due today${schedule}`;
+  return `Next ${short}${schedule}`;
+}
+
+function daysBetweenIso(fromIso: string, toIso: string): number {
+  return Math.round(
+    (Date.parse(`${toIso}T00:00:00Z`) - Date.parse(`${fromIso}T00:00:00Z`)) / 86_400_000,
+  );
+}
+
+function shortOccurrenceDate(iso: string): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  }).format(new Date(`${iso}T00:00:00Z`));
 }

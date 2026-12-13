@@ -217,7 +217,7 @@
           [reading]="reading()"
           (itemOpened)="openAttentionItem($event)"
           (reminderRequested)="reminders.open($event.documentId, $event.id)"
-          (doneToggled)="toggleDone($event.item, $event.done)"
+          (doneToggled)="toggleDone($event.item, $event.done, $event.occurrenceDueDate)"
         />
       }
       <div class="grid">
