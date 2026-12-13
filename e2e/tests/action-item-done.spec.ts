@@ -24,12 +24,19 @@ const extractionFixtures = JSON.parse(
       new URL('../../packages/bus-contract/src/fixtures/extractions.json', import.meta.url),
     ),
   ).toString('utf8'),
-) as Record<string, { actionItems: { sourceQuote: string; timing: { kind: string; dayOfMonth?: number } }[] }>;
+) as Record<
+  string,
+  { actionItems: { text: string; sourceQuote: string; timing: { kind: string; dayOfMonth?: number } }[] }
+>;
 const rentItem = extractionFixtures['doc-mietvertrag']!.actionItems.find(
   (item) => item.timing.kind === 'RECURRING',
 )!;
 const rentItemId = actionItemId(rentItem);
 const rentDocumentRef = db.doc(`${userPath}/documents/doc-mietvertrag`);
+const taxItem = extractionFixtures['doc-finanzamt']!.actionItems.find((item) =>
+  item.text.startsWith('File your 2023 tax return'),
+)!;
+const taxDocumentRef = db.doc(`${userPath}/documents/doc-finanzamt`);
 
 function hashHex(input: string): string {
   let h1 = 0xdeadbeef;
@@ -76,59 +83,74 @@ async function resetSeededRentState(): Promise<void> {
   await rentDocumentRef.update({ actionItemStates: seededRentState() });
 }
 
+async function clearSeededTaxState(): Promise<void> {
+  await taxDocumentRef.update({ actionItemStates: FieldValue.delete() });
+}
+
 // Journey (issue #144, ADR 0013): "Mark done" hides an Action Item in the
 // Host's attention overview — out of the card and its count, into the See
 // All sheet's collapsed Done group — with an Undo toast. Every simple mark
 // this file makes is un-marked again so the shared seeded state stays clean.
 test('the Host hides a Done item and its Undo toast brings it back', async () => {
-  await browseRoot(page());
-  const overview = page().getByRole('region', { name: 'Needs your attention' });
-  await expect(overview).toBeVisible();
+  await clearSeededTaxState();
+  try {
+    await browseRoot(page());
+    const overview = page().getByRole('region', { name: 'Needs your attention' });
+    await expect(overview).toBeVisible();
 
-  // Pick a non-monthly row: the seeded rent item is intentionally Overdue
-  // and remains pending after one Occurrence is marked Done (issue #188).
-  const firstRow = overview.locator('.attention-row', { hasText: 'Notice must be given in writing' });
-  const target = (await firstRow.locator('.attention-text').textContent())!.trim();
-  await expect(firstRow).toBeVisible();
-  await firstRow.getByRole('button', { name: 'Mark done' }).click();
+    // The card shows only its three most urgent rows. The tax item is the
+    // oldest Overdue row, so it stays in the card after Undo even once the
+    // seeded rent item's monthly Occurrence is also Overdue (issue #188).
+    const firstRow = overview.locator('.attention-row', { hasText: taxItem.text });
+    const target = (await firstRow.locator('.attention-text').textContent())!.trim();
+    await expect(firstRow).toBeVisible();
+    await firstRow.getByRole('button', { name: 'Mark done' }).click();
 
-  // Hidden from the card; the toast offers Undo.
-  await expect(toast(page(), 'Marked done')).toBeVisible();
-  await expect(overview.locator('.attention-row', { hasText: target })).toHaveCount(0);
+    // Hidden from the card; the toast offers Undo.
+    await expect(toast(page(), 'Marked done')).toBeVisible();
+    await expect(overview.locator('.attention-row', { hasText: target })).toHaveCount(0);
 
-  await toast(page(), 'Marked done').getByRole('button', { name: 'Undo' }).click();
-  await expect(overview.locator('.attention-row', { hasText: target })).toHaveCount(1);
+    await toast(page(), 'Marked done').getByRole('button', { name: 'Undo' }).click();
+    await expect(overview.locator('.attention-row', { hasText: target })).toHaveCount(1);
+  } finally {
+    await clearSeededTaxState();
+  }
 });
 
 test('the Host’s See All sheet keeps Done items in a collapsed group with un-mark', async () => {
-  await browseRoot(page());
-  const overview = page().getByRole('region', { name: 'Needs your attention' });
+  await clearSeededTaxState();
+  try {
+    await browseRoot(page());
+    const overview = page().getByRole('region', { name: 'Needs your attention' });
 
-  const firstRow = overview.locator('.attention-row', { hasText: 'Notice must be given in writing' });
-  const target = (await firstRow.locator('.attention-text').textContent())!.trim();
-  await firstRow.getByRole('button', { name: 'Mark done' }).click();
-  await expect(toast(page(), 'Marked done')).toBeVisible();
+    const firstRow = overview.locator('.attention-row', { hasText: taxItem.text });
+    const target = (await firstRow.locator('.attention-text').textContent())!.trim();
+    await firstRow.getByRole('button', { name: 'Mark done' }).click();
+    await expect(toast(page(), 'Marked done')).toBeVisible();
 
-  await overview.getByRole('button', { name: 'See All' }).click();
-  const sheet = page().getByRole('dialog', { name: 'Needs your attention' });
-  // The item is out of the Urgency groups; the Done group sits collapsed at the bottom.
-  await expect(sheet.getByRole('button', { name: new RegExp(escapeRegExp(target)) })).toHaveCount(0);
-  // The seed already marks one Hausratversicherung item Done (issue #159).
-  const doneToggle = sheet.getByRole('button', { name: 'Done (2)' });
-  await expect(doneToggle).toHaveAttribute('aria-expanded', 'false');
+    await overview.getByRole('button', { name: 'See All' }).click();
+    const sheet = page().getByRole('dialog', { name: 'Needs your attention' });
+    // The item is out of the Urgency groups; the Done group sits collapsed at the bottom.
+    await expect(sheet.getByRole('button', { name: new RegExp(escapeRegExp(target)) })).toHaveCount(0);
+    // The seed already marks one Hausratversicherung item Done (issue #159).
+    const doneToggle = sheet.getByRole('button', { name: 'Done (2)' });
+    await expect(doneToggle).toHaveAttribute('aria-expanded', 'false');
 
-  await doneToggle.click();
-  await expect(doneToggle).toHaveAttribute('aria-expanded', 'true');
-  const doneRow = sheet.getByRole('listitem').filter({ hasText: target });
-  await expect(doneRow).toBeVisible();
-  await doneRow.getByRole('button', { name: 'Mark not done' }).click();
+    await doneToggle.click();
+    await expect(doneToggle).toHaveAttribute('aria-expanded', 'true');
+    const doneRow = sheet.getByRole('listitem').filter({ hasText: target });
+    await expect(doneRow).toBeVisible();
+    await doneRow.getByRole('button', { name: 'Mark not done' }).click();
 
-  // Un-marked: the group shrinks back and the item is in its Urgency group.
-  await expect(sheet.getByRole('button', { name: 'Done (1)' })).toBeVisible();
-  await expect(
-    sheet.getByRole('button', { name: new RegExp(escapeRegExp(target)) }),
-  ).toBeVisible();
-  await sheet.getByRole('button', { name: 'Close' }).click();
+    // Un-marked: the group shrinks back and the item is in its Urgency group.
+    await expect(sheet.getByRole('button', { name: 'Done (1)' })).toBeVisible();
+    await expect(
+      sheet.getByRole('button', { name: new RegExp(escapeRegExp(target)) }),
+    ).toBeVisible();
+    await sheet.getByRole('button', { name: 'Close' }).click();
+  } finally {
+    await clearSeededTaxState();
+  }
 });
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
