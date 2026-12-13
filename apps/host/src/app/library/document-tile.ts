@@ -6,6 +6,7 @@ import { setDragItem } from './folder-drag';
 
 /** The ⋮ menu verbs a tile can emit; the library maps them to store calls. */
 export type TileAction =
+  | 'select'
   | 'cancel-upload'
   | 'retry-upload'
   | 'remove'
@@ -44,9 +45,12 @@ interface MenuItem {
     '[class.has-menu]': 'menuOpen()',
     '[class.is-openable]': 'openable()',
     '[class.is-drop-target]': 'dropHover()',
+    '[class.is-selecting]': 'selectionMode()',
+    '[class.is-selected]': 'selected()',
     '[attr.role]': "openable() ? 'button' : null",
     '[attr.tabindex]': 'openable() ? 0 : null',
-    '[attr.draggable]': "openable() ? 'true' : null",
+    '[attr.aria-pressed]': 'selectionMode() && openable() ? selected() : null',
+    '[attr.draggable]': "openable() && !selectionMode() ? 'true' : null",
     '(dragstart)': 'onDragStart($event)',
     '(click)': 'onTileClick()',
     '(keydown.enter)': 'onTileClick()',
@@ -68,8 +72,15 @@ export class DocumentTile {
   readonly extractionJob = input<TileExtractionJob | null>(null);
   /** The Document holds a stored Extraction — suppresses the failure badge (#32). */
   readonly hasExtraction = input(false);
+  /** Offer the per-tile entry into Library selection mode (issue #193). */
+  readonly offerSelect = input(false);
+  /** Library selection mode: click toggles membership; drag and ⋯ are suspended. */
+  readonly selectionMode = input(false);
+  /** This Document belongs to the transient Library selection. */
+  readonly selected = input(false);
 
   readonly opened = output<void>();
+  readonly selectionToggled = output<void>();
   readonly action = output<TileAction>();
   /** Files dropped on a `failed` tile — drop-to-retry (issue #16). */
   readonly dropped = output<File[]>();
@@ -91,11 +102,13 @@ export class DocumentTile {
 
   /** The decided ⋮ menu for the tile's current status (issue #16). */
   protected readonly menuItems = computed<MenuItem[]>(() => {
+    if (this.selectionMode()) return [];
     switch (this.doc().status) {
       case 'uploading':
         return [{ action: 'cancel-upload', label: 'Cancel upload' }];
       case 'ready':
         return [
+          ...(this.offerSelect() ? [{ action: 'select' as TileAction, label: 'Select' }] : []),
           // A failed analysis with nothing stored offers the retry (#32).
           ...(this.chipJob() === 'failed' && !this.hasExtraction()
             ? [{ action: 'retry-extraction' as TileAction, label: 'Retry analysis' }]
@@ -118,10 +131,18 @@ export class DocumentTile {
   });
 
   protected onDragStart(event: DragEvent): void {
+    if (this.selectionMode()) {
+      event.preventDefault();
+      return;
+    }
     if (this.openable()) setDragItem(event, { kind: 'document', id: this.doc().id });
   }
 
   protected onTileClick(): void {
+    if (this.selectionMode()) {
+      if (this.openable()) this.selectionToggled.emit();
+      return;
+    }
     if (this.openable() && !this.menuOpen()) this.opened.emit();
   }
 
@@ -144,7 +165,7 @@ export class DocumentTile {
 
   /** Only `failed` tiles accept drops — everything else falls through to the grid. */
   protected onDragOver(event: Event): void {
-    if (this.doc().status !== 'failed') return;
+    if (this.selectionMode() || this.doc().status !== 'failed') return;
     event.preventDefault();
     this.dropHover.set(true);
   }
@@ -154,7 +175,7 @@ export class DocumentTile {
   }
 
   protected onDrop(event: DragEvent): void {
-    if (this.doc().status !== 'failed') return;
+    if (this.selectionMode() || this.doc().status !== 'failed') return;
     event.preventDefault();
     event.stopPropagation();
     this.dropHover.set(false);

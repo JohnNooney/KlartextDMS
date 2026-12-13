@@ -178,3 +178,72 @@ describe('BatchReanalysisDialog', () => {
     );
   });
 });
+
+// Issue #193: the same confirmation in hand-picked Library-selection mode.
+describe('BatchReanalysisDialog — Library selection', () => {
+  async function setupSelection(eligible: DocumentRecord[], excluded: DocumentRecord[] = []) {
+    await TestBed.configureTestingModule({ imports: [BatchReanalysisDialog] }).compileComponents();
+    const fixture = TestBed.createComponent(BatchReanalysisDialog);
+    fixture.componentRef.setInput('selection', { eligible, excluded });
+    fixture.componentRef.setInput('selectionCount', eligible.length + excluded.length);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    let started = 0;
+    fixture.componentInstance.startedSelected.subscribe(() => started++);
+    return { fixture, el, started: () => started };
+  }
+
+  it('omits criteria radios, discloses exclusions, lists eligible titles, and starts the selection', async () => {
+    const eligible = [
+      doc({ title: 'Alpha' }),
+      doc({ title: 'Beta', actionItemStates: DONE }),
+    ];
+    const excluded = [doc({ title: 'Gamma' })];
+    const h = await setupSelection(eligible, excluded);
+
+    expect(h.el.querySelector('.radios')).toBeNull();
+    expect(h.el.querySelector('[data-testid="batch-scope"]')!.textContent).toContain(
+      '3 documents hand-picked in this view.',
+    );
+    expect(h.el.querySelector('[data-testid="batch-excluded"]')!.textContent).toContain(
+      "One selected document can't be re-analyzed",
+    );
+    h.el.querySelector<HTMLButtonElement>('.list-toggle')!.click();
+    h.fixture.detectChanges();
+    const rows = [...h.el.querySelectorAll('.list-rows li')].map((li) => li.textContent!.trim());
+    expect(rows[0]).toBe('Alpha');
+    expect(rows[1]).toContain('Beta');
+    expect(rows[1]).toContain('2 done');
+    expect(h.el.querySelector('[data-testid="batch-done-warning"]')).toBeTruthy();
+
+    const primary = h.el.querySelector<HTMLButtonElement>('.dialog-foot .btn-primary')!;
+    expect(primary.textContent).toContain('Re-analyze 2 documents');
+    primary.click();
+    expect(h.started()).toBe(1);
+  });
+
+  it('uses the plural exclusion disclosure and hides the Done warning when nothing is Done', async () => {
+    const h = await setupSelection([doc()], [doc(), doc()]);
+    expect(h.el.querySelector('[data-testid="batch-excluded"]')!.textContent).toContain(
+      "2 selected documents can't be re-analyzed",
+    );
+    expect(h.el.querySelector('[data-testid="batch-done-warning"]')).toBeNull();
+  });
+
+  it('shows the quota line for a hand-picked batch above 50 eligible documents', async () => {
+    const fiftyOne = Array.from({ length: 51 }, () => doc());
+    const h = await setupSelection(fiftyOne);
+    expect(h.el.querySelector('[data-testid="batch-quota"]')!.textContent!.trim()).toBe(
+      'This is a large batch — 51 documents can take several minutes and use a lot of your AI analysis. You can keep working meanwhile.',
+    );
+  });
+
+  it('disables the primary when every selected member is excluded', async () => {
+    const h = await setupSelection([], [doc()]);
+    const primary = h.el.querySelector<HTMLButtonElement>('.dialog-foot .btn-primary')!;
+    expect(primary.disabled).toBe(true);
+    expect(primary.textContent).toContain('Nothing to re-analyze');
+    primary.click();
+    expect(h.started()).toBe(0);
+  });
+});

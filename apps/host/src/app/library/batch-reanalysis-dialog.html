@@ -14,34 +14,48 @@
     </button>
   </header>
 
-  <p class="dialog-body" data-testid="batch-scope">
-    @if (scope(); as scope) {
-      In <strong lang="de">{{ scope.name }}</strong> and the folders inside it.
-    } @else {
-      Across all your documents.
-    }
-    Klartext reads each one again with the current analysis.
-  </p>
+  @if (selection() !== null) {
+    <p class="dialog-body" data-testid="batch-scope">
+      {{ plural(selectionCount()) }} hand-picked in this view.
+      Klartext reads each eligible one again with the current analysis.
+    </p>
 
-  <div class="radios" role="radiogroup" aria-label="Which documents">
-    @for (c of criteria; track c.key) {
-      <label class="radio" [class.is-disabled]="count(c.key) === 0" [class.is-on]="selected() === c.key" [attr.data-criterion]="c.key">
-        <input
-          type="radio"
-          name="batch-criterion"
-          [value]="c.key"
-          [checked]="selected() === c.key"
-          [disabled]="count(c.key) === 0"
-          (change)="pick(c.key)"
-        />
-        <span class="radio-text">
-          <span class="radio-label">{{ c.label }}</span>
-          <span class="radio-hint">{{ c.hint }}</span>
-        </span>
-        <span class="radio-count">{{ count(c.key) }}</span>
-      </label>
+    @if (excluded().length; as excluded) {
+      <p class="dialog-body" data-testid="batch-excluded">
+        {{ excluded === 1 ? 'One selected document can' : excluded + ' selected documents can' }}'t
+        be re-analyzed — never analyzed or analysis already running — and won't be included.
+      </p>
     }
-  </div>
+  } @else {
+    <p class="dialog-body" data-testid="batch-scope">
+      @if (scope(); as scope) {
+        In <strong lang="de">{{ scope.name }}</strong> and the folders inside it.
+      } @else {
+        Across all your documents.
+      }
+      Klartext reads each one again with the current analysis.
+    </p>
+
+    <div class="radios" role="radiogroup" aria-label="Which documents">
+      @for (c of criteria; track c.key) {
+        <label class="radio" [class.is-disabled]="count(c.key) === 0" [class.is-on]="selected() === c.key" [attr.data-criterion]="c.key">
+          <input
+            type="radio"
+            name="batch-criterion"
+            [value]="c.key"
+            [checked]="selected() === c.key"
+            [disabled]="count(c.key) === 0"
+            (change)="pick(c.key)"
+          />
+          <span class="radio-text">
+            <span class="radio-label">{{ c.label }}</span>
+            <span class="radio-hint">{{ c.hint }}</span>
+          </span>
+          <span class="radio-count">{{ count(c.key) }}</span>
+        </label>
+      }
+    </div>
+  }
 
   @if (members().length) {
     <div class="list">
@@ -54,8 +68,10 @@
           @for (doc of members(); track doc.id) {
             <li>
               <span class="list-title" lang="de">{{ doc.title }}</span>
-              @if (relativePath(doc); as path) {
-                <span class="chip" lang="de">{{ path }}</span>
+              @if (selection() === null) {
+                @if (relativePath(doc); as path) {
+                  <span class="chip" lang="de">{{ path }}</span>
+                }
               }
               @if (doneCount(doc); as done) {
                 <span class="chip chip-done">{{ done }} done</span>

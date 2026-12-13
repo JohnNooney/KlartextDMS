@@ -33,7 +33,6 @@ export class FolderTreeView {
   readonly folderOpened = output<string | null>();
   readonly documentOpened = output<string>();
   readonly itemDropped = output<{ item: DragItem; targetId: string | null }>();
-  readonly newFolder = output<void>();
 
   private readonly expanded = signal<ReadonlySet<string>>(new Set());
   protected readonly dropTarget = signal<string | null | undefined>(undefined);

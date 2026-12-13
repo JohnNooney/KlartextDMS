@@ -169,6 +169,43 @@
   }
 }
 
+// Library selection mode (issue #193): the whole tile is the toggle; the
+// corner ring mirrors its pressed state. No ambient ring shows outside it.
+.tile-select {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.tile-select-ring {
+  fill: kt.$kt-bg;
+  stroke: kt.$kt-text-muted;
+}
+
+.tile-select-mark {
+  stroke: transparent;
+}
+
+.tile-select.is-on .tile-select-ring {
+  fill: kt.$kt-accent;
+  stroke: kt.$kt-accent;
+}
+
+.tile-select.is-on .tile-select-mark {
+  stroke: #fff;
+}
+
+:host(.is-selected) {
+  background: kt.$kt-accent-tint;
+  border-color: kt.$kt-accent;
+  box-shadow: none;
+}
+
 // ---------- Mobile (≤768px): tiles become list rows (issue #29) ----------
 @media (max-width: 768px) {
   :host {
@@ -181,6 +218,13 @@
     // The row is a grid item — let it shrink to the track, never force it
     // wider than the viewport (issue #47).
     min-width: 0;
+  }
+
+  // Rows carry the selection ring as their leading slot rather than overlaying
+  // the card corner.
+  .tile-select {
+    position: static;
+    flex-shrink: 0;
   }
 
   // The ⋮ leaves its corner overlay and takes the row's last slot so it can

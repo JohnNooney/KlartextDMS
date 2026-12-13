@@ -84,7 +84,15 @@ export const guestPanel = (page: Page): FrameLocator =>
 /** Opens the root Folder ("Documents") in the library. */
 export async function browseRoot(page: Page): Promise<void> {
   await page.goto('/folder/root');
-  await expect(page.getByRole('heading', { level: 1, name: 'Documents' })).toBeVisible();
+  // Issue #193 hides the redundant toolbar Folder title on desktop; phones
+  // keep it because their sidebar tree is unavailable.
+  const title = page.getByRole('heading', { level: 1, name: 'Documents' });
+  if ((page.viewportSize()?.width ?? 1280) <= 768) await expect(title).toBeVisible();
+  else {
+    await expect(title).toBeHidden();
+    await expect(page.locator('.tree-row.is-selected')).toContainText('Documents');
+  }
+  await expect(page.locator('.library-toolbar')).toBeVisible();
 }
 
 /** A Host toast by (part of) its text. */

@@ -9,7 +9,9 @@ test('the gate leads to the library and sign-out returns to the gate', async ({ 
 
   await signIn(page);
 
-  await expect(page.getByRole('heading', { level: 1, name: 'Documents' })).toBeVisible();
+  // Desktop hides the redundant toolbar Folder title (issue #193); the tree carries location.
+  await expect(page.getByRole('heading', { level: 1, name: 'Documents' })).toBeHidden();
+  await expect(page.locator('.tree-row.is-selected')).toContainText('Documents');
   await expect(page.getByRole('treeitem', { name: 'Verträge' })).toBeVisible();
   await expect(page.locator('.tile-name', { hasText: 'Brief vom Finanzamt' })).toBeVisible();
 
