@@ -645,7 +645,8 @@ describe('ExtractionFlow — Action Item Done marks (issue #144)', () => {
     await flush();
 
     const states = repository.records.get(doc.id)!.actionItemStates!;
-    expect(states[item.id]!.doneAt).toEqual(expect.any(String));
+    const state = states[item.id]!;
+    expect('doneAt' in state ? state.doneAt : undefined).toEqual(expect.any(String));
     expect(repository.calls).toContain(`action-item-states:${doc.id}`);
   });
 
@@ -664,7 +665,7 @@ describe('ExtractionFlow — Action Item Done marks (issue #144)', () => {
 
     const state = repository.records.get(doc.id)!.actionItemStates!['ai_rent']!;
     // doneThrough is the next occurrence after the write — a dayOfMonth date.
-    expect(state.doneThrough).toMatch(/^\d{4}-\d{2}-25$/);
+    expect('doneThrough' in state ? state.doneThrough : undefined).toMatch(/^\d{4}-\d{2}-25$/);
   });
 
   it('un-marking removes the entry', async () => {

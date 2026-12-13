@@ -161,7 +161,7 @@ export class FirestoreDocumentRepository implements DocumentRepository {
     });
   }
 
-  /** Writes the Done map (issue #144); bumps `updatedAt`. */
+  /** Writes the Action Item state map (issue #144, ADR 0013); bumps `updatedAt`. */
   async setActionItemStates(documentId: string, states: ActionItemStates): Promise<void> {
     await updateDoc(this.metadataRef(documentId), {
       actionItemStates: states,

@@ -488,11 +488,15 @@ export function createLoopbackGuestAdapter(ctx: GuestAdapterContext): GuestAdapt
       if (sessionId === null) return;
       post('GUEST_CREATE_REMINDER', sessionId, { actionItemId });
     },
-    setActionItemDone(actionItemId: string, done: boolean): void {
+    setActionItemDone(actionItemId: string, done: boolean, occurrenceDueDate?: string): void {
       // Session-bound like every Guest write-back (issue #144): the panel's
       // check only exists inside a Session.
       if (sessionId === null) return;
-      post('GUEST_SET_ACTION_ITEM_DONE', sessionId, { actionItemId, done });
+      post('GUEST_SET_ACTION_ITEM_DONE', sessionId, {
+        actionItemId,
+        done,
+        ...(occurrenceDueDate === undefined ? {} : { occurrenceDueDate }),
+      });
     },
     dispose(): void {
       ctx.source.removeEventListener('message', onMessage);

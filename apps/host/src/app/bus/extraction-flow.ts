@@ -325,10 +325,11 @@ export class ExtractionFlow implements HostBusProbe {
    * Writes one Done mark (issue #144, ADR 0013): resolves the item from the
    * Extraction index — a request for an id the Document no longer has is
    * refused and answered with the authoritative map, rolling back the
-   * Guest's optimistic state. The Host computes `doneThrough` for a
-   * computable recurrence via the contract's `doneMark` and answers every
-   * write — including a failed one — with the authoritative map. Returns
-   * whether the write landed.
+   * Guest's optimistic state. Until the Host write slice migrates to sparse
+   * Occurrence state, the Host computes the transitional `doneThrough`
+   * watermark for a computable recurrence via the contract's `doneMark` and
+   * answers every write — including a failed one — with the authoritative
+   * map. Returns whether the write landed.
    */
   private async persistActionItemDone(
     documentId: string,
@@ -609,11 +610,30 @@ function sameActionItemStates(
   for (const id of keys) {
     const la = left[id];
     const lb = right[id];
-    if (!la !== !lb || (la && lb && (la.doneAt !== lb.doneAt || la.doneThrough !== lb.doneThrough))) {
-      return false;
-    }
+    if (!la !== !lb) return false;
+    if (la && lb && !sameActionItemState(la, lb)) return false;
   }
   return true;
+}
+
+function sameActionItemState(a: ActionItemStates[string], b: ActionItemStates[string]): boolean {
+  const aMonthly = 'trackingFrom' in a;
+  const bMonthly = 'trackingFrom' in b;
+  if (aMonthly !== bMonthly) return false;
+  if (aMonthly && bMonthly) {
+    if (a.trackingFrom !== b.trackingFrom || a.scheduleFingerprint !== b.scheduleFingerprint) {
+      return false;
+    }
+    const occurrenceKeys = new Set([
+      ...Object.keys(a.doneOccurrences),
+      ...Object.keys(b.doneOccurrences),
+    ]);
+    for (const dueDate of occurrenceKeys) {
+      if (a.doneOccurrences[dueDate]?.doneAt !== b.doneOccurrences[dueDate]?.doneAt) return false;
+    }
+    return true;
+  }
+  return !aMonthly && !bMonthly && a.doneAt === b.doneAt && a.doneThrough === b.doneThrough;
 }
 
 function nowTimestamp(): ExtractionRecord['createdAt'] {

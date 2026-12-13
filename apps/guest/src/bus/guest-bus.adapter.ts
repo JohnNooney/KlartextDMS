@@ -117,12 +117,16 @@ export function createGuestBusAdapter(ctx: GuestAdapterContext): GuestAdapter {
       if (sessionId === null) return;
       post('GUEST_CREATE_REMINDER', sessionId, { actionItemId });
     },
-    setActionItemDone(actionItemId: string, done: boolean): void {
+    setActionItemDone(actionItemId: string, done: boolean, occurrenceDueDate?: string): void {
       // Session-bound like the other panel write-backs (issue #144): the
       // mark was already applied optimistically; the Host's
       // ACTION_ITEM_STATES push confirms or rolls it back.
       if (sessionId === null) return;
-      post('GUEST_SET_ACTION_ITEM_DONE', sessionId, { actionItemId, done });
+      post('GUEST_SET_ACTION_ITEM_DONE', sessionId, {
+        actionItemId,
+        done,
+        ...(occurrenceDueDate === undefined ? {} : { occurrenceDueDate }),
+      });
     },
     dispose(): void {
       ctx.source.removeEventListener('message', onMessage);

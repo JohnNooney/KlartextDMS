@@ -35,14 +35,21 @@ reply for unknown types. The conformance suite pins this behaviour.
 | Guest → Host | `AI_PROCESSING_SUCCESS` | `{ jobId, extraction }` — an `ExtractionCandidate`; the Host adds `createdAt` |
 | Guest → Host | `AI_PROCESSING_ERROR` | `{ jobId, error }` — `ExtractionError { code, message, retryable }` |
 | Guest → Host | `RETRY_EXTRACTION` | `{ documentId }` — the Guest holds no bytes after transfer |
-| Host → Guest | `ACTION_ITEM_STATES` | `{ states }` — the authoritative Done map (ADR 0013); after every write and on Host-side changes while the Document is open |
-| Guest → Host | `GUEST_SET_ACTION_ITEM_DONE` | `{ actionItemId, done }` — the "Mark done" check; Session-bound like the other panel write-backs (`GUEST_SHOW_PAGE`, `GUEST_EXPAND_PANEL`, `GUEST_CREATE_REMINDER`) |
+| Host → Guest | `ACTION_ITEM_STATES` | `{ states }` — the authoritative Action Item state map (ADR 0013); after every write and on Host-side changes while the Document is open |
+| Guest → Host | `GUEST_SET_ACTION_ITEM_DONE` | `{ actionItemId, done, occurrenceDueDate? }` — the "Mark done" check; `occurrenceDueDate` targets one monthly Occurrence. Session-bound like the other panel write-backs (`GUEST_SHOW_PAGE`, `GUEST_EXPAND_PANEL`, `GUEST_CREATE_REMINDER`) |
 
-`Session` additionally carries `actionItemStates` — the Document's Done map
-(`Record<actionItemId, { doneAt: string; doneThrough?: string }>`), so the
-Guest renders it from the first frame. `urgency.ts` owns the shared read
-and write rules: `isDone(item, state, today)` and `doneMark(item, now)`
-(ADR 0013).
+`Session` additionally carries `actionItemStates` — the Document's Action Item
+state map — so the Guest renders it from the first frame. Non-computable Action Items use
+`{ doneAt }`; computable monthly Action Items use the sparse canonical
+`{ trackingFrom, scheduleFingerprint, doneOccurrences }`, with transitional
+pre-cutover `doneThrough` entries still readable. `urgency.ts` owns the shared
+`projectActionItem(item, state, today)` projection (Urgency, timing label,
+aggregate Done/due date, tracked Occurrences, Mark done/Undo targets, and
+missed count) plus the pure sparse-write helpers `scheduleFingerprint`,
+`isValidOccurrenceDueDate`, `applyDoneOccurrence`, and `removeDoneOccurrence`
+(ADRs 0012/0013). `actionUrgency` and `isDone` remain as compatibility
+wrappers over the projection; transitional `doneMark` remains only until the
+Host write slice migrates sparse monthly writes.
 
 Error codes: `AI_UNAVAILABLE`, `INVALID_EXTRACTION`, `QUOTA_EXCEEDED`,
 `APP_CHECK_FAILED`, `UNKNOWN`.

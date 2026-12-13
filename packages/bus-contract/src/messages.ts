@@ -41,7 +41,7 @@ export interface Session {
   authToken: string;
   extraction: ExtractionRecord | null;
   extractionState: ExtractionState;
-  /** The Document's Done marks (ADR 0013) — the authoritative map the Guest renders. */
+  /** The Document's Action Item states (ADR 0013) — the authoritative map the Guest renders. */
   actionItemStates?: ActionItemStates;
 }
 
@@ -123,8 +123,9 @@ export interface ReminderRequest extends GuestCreateReminderPayload {
 
 /**
  * The Guest asks the Host to mark an Action Item Done or undo the mark
- * (issue #144, ADR 0013): the item's stable id and the wanted state — the
- * Session already binds the Document. The Host owns the write and answers
+ * (issue #144, ADR 0013): the item's stable id and wanted state, plus the
+ * targeted Occurrence's due date for a monthly write — the Session already
+ * binds the Document. The Host owns the write and answers
  * with an `ACTION_ITEM_STATES` push carrying the authoritative map — also
  * on a failed write, to roll back the Guest's optimistic state.
  */
@@ -132,20 +133,22 @@ export interface GuestSetActionItemDonePayload {
   /** The Action Item's Host-computed stable id (`actionItemId`). */
   actionItemId: string;
   done: boolean;
+  /** Required for a monthly Occurrence write: its actual clamped `YYYY-MM-DD` due date. */
+  occurrenceDueDate?: string;
 }
 
 /**
  * A vetted mark-done request as the Host sees it: the Session's Document
  * (the envelope carried no `documentId`) plus the Action Item's id within
- * its Extraction and the wanted state.
+ * its Extraction, the wanted state, and any targeted Occurrence due date.
  */
 export interface ActionItemDoneRequest extends GuestSetActionItemDonePayload {
   documentId: string;
 }
 
 /**
- * The Host pushes the Document's authoritative Done map (issue #144, ADR
- * 0013): after every write — including failed ones, to roll back the
+ * The Host pushes the Document's authoritative Action Item state map
+ * (issue #144, ADR 0013): after every write — including failed ones, to roll back the
  * Guest's optimistic state — and on Host-side changes while the Document
  * is open. Session-bound like the requests it answers.
  */
@@ -242,19 +245,30 @@ export function sanitizeCreateReminder(payload: unknown): GuestCreateReminderPay
  */
 export function sanitizeSetActionItemDone(payload: unknown): GuestSetActionItemDonePayload | null {
   if (typeof payload !== 'object' || payload === null) return null;
-  const actionItemId = (payload as Record<string, unknown>)['actionItemId'];
-  const done = (payload as Record<string, unknown>)['done'];
+  const record = payload as Record<string, unknown>;
+  const actionItemId = record['actionItemId'];
+  const done = record['done'];
+  const occurrenceDueDate = record['occurrenceDueDate'];
   if (typeof actionItemId !== 'string' || actionItemId.length === 0) return null;
   if (typeof done !== 'boolean') return null;
-  return { actionItemId, done };
+  return {
+    actionItemId,
+    done,
+    ...(typeof occurrenceDueDate === 'string' && occurrenceDueDate.length > 0
+      ? { occurrenceDueDate }
+      : {}),
+  };
 }
 
 /**
- * Wire-level check for `ACTION_ITEM_STATES` (issue #144): `states` a plain
- * object whose entries carry a string `doneAt` and, when present, a string
- * `doneThrough`. Malformed entries are stripped rather than killing the
- * push — the Guest re-renders whatever survives; a non-object `states`
- * drops the message.
+ * Wire-level check for `ACTION_ITEM_STATES` (issue #144, revised by ADR
+ * 0013): `states` a plain object whose entries are either simple
+ * `{ doneAt }` marks or canonical monthly sparse states
+ * `{ trackingFrom, scheduleFingerprint, doneOccurrences }`. Transitional
+ * string `doneThrough` watermarks are retained for pre-cutover reads.
+ * Malformed entries — and malformed Occurrence entries inside an otherwise
+ * valid monthly state — are stripped rather than killing the push; a
+ * non-object `states` drops the message.
  */
 export function sanitizeActionItemStates(payload: unknown): ActionItemStates | null {
   if (typeof payload !== 'object' || payload === null) return null;
@@ -264,12 +278,43 @@ export function sanitizeActionItemStates(payload: unknown): ActionItemStates | n
   let entries = 0;
   for (const [id, value] of Object.entries(states)) {
     entries += 1;
-    if (typeof value !== 'object' || value === null) continue;
-    const doneAt = (value as Record<string, unknown>)['doneAt'];
-    const doneThrough = (value as Record<string, unknown>)['doneThrough'];
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) continue;
+    const record = value as Record<string, unknown>;
+    const doneAt = record['doneAt'];
+    const doneThrough = record['doneThrough'];
+    const trackingFrom = record['trackingFrom'];
+    const scheduleFingerprint = record['scheduleFingerprint'];
+    const rawOccurrences = record['doneOccurrences'];
+
+    if (
+      typeof trackingFrom === 'string' &&
+      typeof scheduleFingerprint === 'string' &&
+      typeof rawOccurrences === 'object' &&
+      rawOccurrences !== null &&
+      !Array.isArray(rawOccurrences)
+    ) {
+      const doneOccurrences: Record<string, { doneAt: string }> = {};
+      for (const [dueDate, occurrence] of Object.entries(rawOccurrences)) {
+        if (typeof occurrence !== 'object' || occurrence === null || Array.isArray(occurrence)) continue;
+        const occurrenceDoneAt = (occurrence as Record<string, unknown>)['doneAt'];
+        if (typeof occurrenceDoneAt === 'string') doneOccurrences[dueDate] = { doneAt: occurrenceDoneAt };
+      }
+      // Root doneAt/doneThrough are legacy simple-state fields, never part of
+      // the canonical monthly shape; on a monthly entry they are extras and strip.
+      const state: ActionItemDoneState = {
+        trackingFrom,
+        scheduleFingerprint,
+        doneOccurrences,
+      };
+      out[id] = state;
+      continue;
+    }
+
     if (typeof doneAt !== 'string') continue;
-    const state: ActionItemDoneState = { doneAt };
-    if (typeof doneThrough === 'string') state.doneThrough = doneThrough;
+    const state: ActionItemDoneState = {
+      doneAt,
+      ...(typeof doneThrough === 'string' ? { doneThrough } : {}),
+    };
     out[id] = state;
   }
   // A map whose every entry was malformed isn't an empty map — dropping it
