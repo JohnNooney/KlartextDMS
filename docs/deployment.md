@@ -8,10 +8,10 @@ One Firebase project (`klartext-b836c`), two Hosting sites:
 
 | Site | App | Production origin |
 |---|---|---|
-| `klartext-host` | Host (Angular, `apps/host`) | `https://klartext-host.web.app` (+ `.firebaseapp.com`) |
-| `klartext-guest` | Guest (Vue, `apps/guest`) | `https://klartext-guest.web.app` (+ `.firebaseapp.com`) |
+| `klartext-host` | Host (Angular, `apps/host`) | `https://klartext.nooney.dev` (+ `klartext-host.web.app` / `.firebaseapp.com` aliases) |
+| `klartext-guest` | Guest (Vue, `apps/guest`) | `https://klartext-guest.nooney.dev` (+ `klartext-guest.web.app` / `.firebaseapp.com` aliases) |
 
-The Guest renders in the Host's `<iframe>`, so the two are genuinely cross-origin in production — the point of the exercise. No custom domains.
+The Guest renders in the Host's `<iframe>`, so the two are genuinely cross-origin in production — the point of the exercise.
 
 ```
                     ┌─────────────────────────────────────────┐
@@ -25,7 +25,7 @@ The Guest renders in the Host's `<iframe>`, so the two are genuinely cross-origi
                     convention — see ADR 0004 escape hatch)
  preview            klartext-host--pr-N-<hash>.web.app
                     klartext-guest--pr-N-<hash>.web.app
- production         klartext-host.web.app ═ iframe ═ klartext-guest.web.app
+ production         klartext.nooney.dev ═ iframe ═ klartext-guest.nooney.dev
 ```
 
 All environments share the project's Auth / Firestore / Storage / AI Logic — emulated in dev and e2e, real in preview and production.
@@ -42,7 +42,7 @@ All environments share the project's Auth / Firestore / Storage / AI Logic — e
       "public": "apps/host/dist/<browser>",   // Angular output dir
       "rewrites": [{ "source": "**", "destination": "/index.html" }],
       "headers": [{
-        "source": "**",
+        "regex": "^.*",
         "headers": [{
           "key": "Content-Security-Policy",
           "value": "frame-ancestors 'none'"   // nothing ever embeds the Host
@@ -54,11 +54,11 @@ All environments share the project's Auth / Firestore / Storage / AI Logic — e
       "public": "apps/guest/dist",
       "rewrites": [{ "source": "**", "destination": "/index.html" }],
       "headers": [{
-        "source": "**",
+        "regex": "^.*",
         "headers": [{
           "key": "Content-Security-Policy",
-          // prod Host origins + preview channels + localhost dev/e2e
-          "value": "frame-ancestors 'self' https://klartext-host.web.app https://klartext-host.firebaseapp.com https://*.web.app http://localhost:*"
+          // production Host origins only — canonical custom domain + retained Firebase aliases
+          "value": "frame-ancestors https://klartext.nooney.dev https://klartext-host.web.app https://klartext-host.firebaseapp.com"
         }]
       }]
     }
@@ -69,6 +69,13 @@ All environments share the project's Auth / Firestore / Storage / AI Logic — e
   }
 }
 ```
+
+### Environment-specific Guest `frame-ancestors`
+
+The committed `firebase.json` is the **production** configuration (issue #72): no `https://*.web.app`, no localhost source, and no wildcard ports. Header rules use the semantically equivalent `regex: "^.*"` rather than `source: "**"` so the Hosting emulator applies them consistently on Windows and POSIX paths. Two generated variants keep the other environments exact too:
+
+- **Emulator/e2e** — `scripts/generate-firebase-config.mjs emulator` writes the gitignored `firebase.emulator.json` with `frame-ancestors http://localhost:5050` derived from `emulators.hosting.port`. The root `pnpm emulators*`, `seed`, `test:integration`, `e2e`, and `screenshots` scripts render it first and invoke the Firebase CLI with `--config firebase.emulator.json`.
+- **Preview** — `scripts/prepare-preview-channels.mjs` creates or reuses the empty `pr-N` channels on both sites before either deploy. Their hashed URLs are stable as soon as the channels exist, so the PR workflow renders an ephemeral `firebase.json` whose Guest CSP is exactly `frame-ancestors https://klartext-host--pr-N-<hash>.web.app`, then deploys Guest first as before. No preview channel carries the production origins or any other `web.app` origin.
 
 `.firebaserc` gains deploy targets (created by `firebase target:apply hosting host klartext-host` and `… guest klartext-guest`):
 
@@ -95,7 +102,7 @@ Each app learns the other's origin differently:
 | dev | `http://localhost:5173` | true | committed `config.json`, overlaid by gitignored `config.local.json` (App Check debug token from `.env`, written by `pnpm start`'s `prestart` hook) |
 | e2e | `http://localhost:5055` | true | e2e variant written by the test run |
 | preview | captured Guest channel URL | false | CI overwrites before Host deploy (including `appCheckDebugToken` from the GitHub secret) |
-| production | `https://klartext-guest.web.app` | false | committed `config.production.json` (`appCheckSiteKey` + `allowedEmails` — the sign-in allowlist, mirrored by the rules `isAllowedUser()`) |
+| production | `https://klartext-guest.nooney.dev` | false | committed `config.production.json` (`appCheckSiteKey` + `allowedEmails` — the sign-in allowlist, mirrored by the rules `isAllowedUser()`) |
 
 The Bus's `targetOrigin` allow-list is populated from these values — still exactly one Peer Origin per app per Environment.
 
@@ -151,7 +158,7 @@ The three gate jobs live in the reusable `.github/workflows/ci.yml` (`workflow_c
 
 - `checks`: pnpm install → `pnpm -r --if-present lint` (no lint tooling yet — `typecheck` is the static gate) → unit tests.
 - `rules+integration`: `pnpm test:integration` — `firebase emulators:exec` over the seed plus each package's `test:integration`, where emulator-backed repository tests and the `@firebase/rules-unit-testing` suite accumulate.
-- `e2e`: `pnpm e2e` — `pnpm build:e2e` (the e2e Environment builds), then `firebase emulators:exec --only auth,firestore,storage,hosting` over the seed plus `pnpm test:e2e` (Playwright, chromium, Guest via `frameLocator`).
+- `e2e`: `pnpm e2e` — render the exact-localhost `firebase.emulator.json`, `pnpm build:e2e` (the e2e Environment builds), then run the Auth/Firestore/Storage/Hosting emulators with that config over the seed plus `pnpm test:e2e` (Playwright, chromium, Guest via `frameLocator`).
 
-- **On PR** (`firebase-hosting-pull-request.yml`): gates → preview deploy — **Guest channel first** (`channelId: pr-<n>`), capture its URL, write it into the Host's `config.json`, build and deploy the **Host channel**. The deploy action posts each preview URL on the PR.
+- **On PR** (`firebase-hosting-pull-request.yml`): gates → create/reuse both empty `pr-<n>` channels → render the Guest channel's exact Host-only CSP → build and deploy the **Guest channel**, capture its URL, write it into the Host's `config.json`, build and deploy the **Host channel**. The deploy action posts each preview URL on the PR.
 - **On merge to main** (`firebase-hosting-merge.yml`): gates → production `config.json` → `firebase deploy` — both sites' live channels plus `firestore.rules`/`storage.rules`.

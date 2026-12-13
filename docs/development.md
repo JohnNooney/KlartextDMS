@@ -5,15 +5,16 @@ wiring, App Check debug tokens, and the toolchain/port notes.
 
 ## E2E
 
-`pnpm e2e` builds both apps for the e2e Environment (`pnpm build:e2e`: Guest
-with `VITE_USE_FIREBASE_EMULATORS`/`VITE_FAKE_AI_PROVIDER`, Host `config.json`
-pointing at the Guest on :5055) and runs
-`firebase emulators:exec --only auth,firestore,storage,hosting "node scripts/seed.mjs && pnpm test:e2e"`.
+`pnpm e2e` renders `firebase.emulator.json` (exact localhost Guest
+`frame-ancestors`, issue #72), builds both apps for the e2e Environment
+(`pnpm build:e2e`: Guest with `VITE_USE_FIREBASE_EMULATORS`/`VITE_FAKE_AI_PROVIDER`,
+Host `config.json` pointing at the Guest on :5055), and runs the four emulators
+with `--config firebase.emulator.json` over `node scripts/seed.mjs && pnpm test:e2e`.
 First run needs `pnpm --filter @klartext/e2e exec playwright install chromium`.
-To iterate, keep
-`firebase emulators:start --only auth,firestore,storage,hosting` running,
-`node scripts/seed.mjs` once, and rerun `pnpm test:e2e` (optionally with a spec
-path via `pnpm --filter @klartext/e2e exec playwright test tests/<file>`).
+To iterate, run `pnpm firebase:emulator-config`, keep
+`firebase --config firebase.emulator.json emulators:start --only auth,firestore,storage,hosting`
+running, run `node scripts/seed.mjs` once, and rerun `pnpm test:e2e` (optionally
+with a spec path via `pnpm --filter @klartext/e2e exec playwright test tests/<file>`).
 
 `pnpm screenshots` is the same harness scoped to
 `e2e/tests/screenshots.spec.ts`, which rewrites the committed

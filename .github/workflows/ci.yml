@@ -103,11 +103,13 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: pnpm --filter @klartext/e2e exec playwright install --with-deps chromium
-      # Playwright suite (#34): `pnpm build:e2e` builds the apps for the e2e
-      # Environment — Guest with VITE_USE_FIREBASE_EMULATORS/VITE_FAKE_AI_PROVIDER
-      # (#30: deterministic, offline, free), Host config.json → Guest :5055 —
-      # then `firebase emulators:exec --only auth,firestore,storage,hosting`
-      # seeds and runs `pnpm test:e2e` (chromium, Guest via frameLocator).
+      # Playwright suite (#34): `pnpm e2e` first renders firebase.emulator.json
+      # (#72: exact localhost frame-ancestors), then `pnpm build:e2e` builds the
+      # apps for the e2e Environment — Guest with
+      # VITE_USE_FIREBASE_EMULATORS/VITE_FAKE_AI_PROVIDER (#30: deterministic,
+      # offline, free), Host config.json → Guest :5055 — then the Hosting,
+      # Auth, Firestore and Storage emulators seed and run `pnpm test:e2e`
+      # (chromium, Guest via frameLocator).
       - run: pnpm e2e
       - uses: actions/upload-artifact@v4
         if: failure()

@@ -1,6 +1,7 @@
-# Per-PR preview channels for both Hosting sites (issue #23, ADR 0004). The
-# Guest channel deploys first so its hashed URL can be written into the Host's
-# assets/config.json before the Host is built and deployed.
+# Per-PR preview channels for both Hosting sites (issue #23, ADR 0004). Both
+# empty channels are created/reused first so issue #72 can render the Guest's
+# exact paired-Host CSP; the Guest channel still deploys first so its URL can be
+# written into the Host's assets/config.json before the Host is built/deployed.
 name: Deploy preview channels on PR
 
 on: pull_request
@@ -38,6 +39,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
+
+      # Channel URLs contain per-site random hashes, but they are stable once a
+      # channel exists. Create/reuse both channels before building so the exact
+      # paired Host origin can be baked into the Guest channel's Hosting config
+      # (#72). No version is deployed by this step.
+      - name: Write Firebase service-account credentials
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KLARTEXT_B836C }}
+        run: printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-service-account.json"
+      - name: Ensure paired preview channels exist
+        id: channels
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-service-account.json
+        run: node scripts/prepare-preview-channels.mjs --channel pr-${{ github.event.pull_request.number }} --expires 7d
+      - name: Generate the exact Guest preview CSP
+        env:
+          HOST_PREVIEW_ORIGIN: ${{ steps.channels.outputs.host_origin }}
+        # The deploy action requires ./firebase.json. This overwrite is confined
+        # to the ephemeral PR checkout; production still uses the committed file.
+        run: node scripts/generate-firebase-config.mjs preview --host-origin "$HOST_PREVIEW_ORIGIN" --channel pr-${{ github.event.pull_request.number }} --output firebase.json
 
       - name: Build the Guest
         run: pnpm --filter @klartext/guest build

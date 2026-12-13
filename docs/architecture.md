@@ -281,10 +281,8 @@ Because Klartext runs entirely in the browser with two cross-origin frontends an
 What stops an attacker from framing the Host to clickjack the user, or embedding the Guest site (`klartext-guest.nooney.dev`) inside a fake Host page?
 
 1. **The Host can never be framed**: Firebase Hosting serves the Host with `Content-Security-Policy: frame-ancestors 'none'`. Any attempt to embed the Host inside an `<iframe>` is blocked by the browser.
-2. **The Guest restricts who can frame it**: The Guest site serves `Content-Security-Policy: frame-ancestors 'self' https://klartext.nooney.dev https://klartext-host.web.app https://klartext-host.firebaseapp.com https://*.web.app http://localhost:*`. Arbitrary third-party domains are rejected by the browser before the Guest even loads.
-3. **Why even another `*.web.app` site gets nothing from framing the Guest**:
-   - The `https://*.web.app` entry exists in `frame-ancestors` so Firebase Hosting per-PR preview channels (`klartext-host--pr-N-<hash>.web.app`) can embed the Guest preview channel without per-PR CSP rewrites.
-   - Even if an unrelated `*.web.app` site framed the Guest, **the Guest holds no user credentials, no Firestore/Storage access, and no cached documents**. Browser storage partitioning isolates the iframe's storage per top-level site, and Firebase App Check + reCAPTCHA Enterprise is pinned exclusively to the real production hostnames (`klartext.nooney.dev` and `klartext-guest.nooney.dev`—not the `*.web.app` wildcard), so an attacker on another `*.web.app` site cannot even mint production App Check tokens to call Gemini.
+2. **The Guest restricts who can frame it with an exact per-environment policy**: production serves `Content-Security-Policy: frame-ancestors https://klartext.nooney.dev https://klartext-host.web.app https://klartext-host.firebaseapp.com`; each PR Guest preview serves only its paired `https://klartext-host--pr-N-<hash>.web.app` origin; the Hosting emulator serves only its configured localhost Host origin. Arbitrary third-party domains—including unrelated `*.web.app` sites—are rejected by the browser before the Guest even loads.
+3. **The Bus remains defense in depth**: even in a hypothetical framing bypass, **the Guest holds no user credentials, no Firestore/Storage access, and no cached documents**. Browser storage partitioning isolates the iframe's storage per top-level site, Firebase App Check + reCAPTCHA Enterprise is pinned exclusively to the real production hostnames (`klartext.nooney.dev` and `klartext-guest.nooney.dev`), and the Guest still accepts Bus messages only from the exact parent origin reported by `document.referrer`.
 
 ### Protecting the Bus & DOM against XSS and spoofed messages
 
@@ -340,11 +338,13 @@ flowchart LR
   end
 
   subgraph PR["2a. On Pull Request (Guest-First Preview)"]
+    Prepare["Create/reuse both preview channels<br/>capture stable hashed URLs"]
+    Render["Render exact Guest CSP<br/>(paired Host origin only)"]
     GBuild["Build Guest<br/>(Fake AI Provider)"]
     GDeploy["Deploy Guest Preview<br/>(klartext-guest -- pr-N)"]
     WriteCfg["Inject Guest Preview URL<br/>into Host config.json"]
     HBuild["Build & Deploy Host Preview<br/>(klartext-host -- pr-N)"]
-    GBuild --> GDeploy --> WriteCfg --> HBuild
+    Prepare --> Render --> GBuild --> GDeploy --> WriteCfg --> HBuild
   end
 
   subgraph Main["2b. On Merge to main (Live Production)"]
@@ -354,17 +354,18 @@ flowchart LR
     ProdCfg --> ProdBuild --> LiveDeploy
   end
 
-  Checks & Int & E2E -->|pull_request| GBuild
+  Checks & Int & E2E -->|pull_request| Prepare
   Checks & Int & E2E -->|push to main| ProdCfg
 ```
 
 1. **Three-tier verification gates (`ci.yml`)**:
    - **`checks`**: Runs static typechecking across Angular, Vue (`vue-tsc`), and shared packages, followed by unit tests and the 3-way Bus contract conformance suite (`runBusContractConformance` running against an in-memory `structuredClone` channel with fake timers).
    - **`rules+integration`**: Boots the Auth, Firestore, and Storage emulators, seeds deterministic folders and PDFs (`scripts/seed.mjs`), and tests `firestore.rules` + `storage.rules` and the Host's Firestore/Storage repositories against the real emulators.
-   - **`e2e`**: Runs `scripts/build-e2e.mjs` to produce production bundles wired to the Hosting emulator (`:5050` for Host, `:5055` for Guest), boots all four emulators, seeds test data, and runs Playwright in Chromium—interacting with the Guest strictly through `page.frameLocator('iframe[title="Klartext insights panel"]')`.
-2. **Why PR previews deploy Guest-first (`firebase-hosting-pull-request.yml`)**:
-   - Firebase Hosting assigns each PR preview channel a URL containing a random hash (`https://klartext-guest--pr-42-<hash>.web.app`).
-   - Because the Host needs `guestOrigin` inside its `assets/config.json` to set the `<iframe src>`, CI builds and deploys the **Guest preview channel first**, captures the generated URL from the deploy step's output, writes that origin into `apps/host/public/assets/config.json`, and then builds and deploys the **Host preview channel**.
+   - **`e2e`**: Renders the exact-localhost `firebase.emulator.json`, runs `scripts/build-e2e.mjs` to produce production bundles wired to the Hosting emulator (`:5050` for Host, `:5055` for Guest), boots all four emulators, seeds test data, and runs Playwright in Chromium—interacting with the Guest strictly through `page.frameLocator('iframe[title="Klartext insights panel"]')` and explicitly probing allowed/rejected `frame-ancestors` behavior for emulator and preview-shaped origins.
+2. **Why PR previews prepare channels, then deploy Guest-first (`firebase-hosting-pull-request.yml`)**:
+   - Firebase Hosting assigns each PR preview channel a URL containing a random hash (`https://klartext-guest--pr-42-<hash>.web.app`). The URL becomes stable as soon as the channel exists, before any version is deployed.
+   - CI first creates or reuses the empty Host and Guest `pr-N` channels, captures both URLs, and rewrites the ephemeral checkout's `firebase.json` so the Guest's CSP allows exactly the paired Host preview origin (issue #72).
+   - Because the Host needs `guestOrigin` inside its `assets/config.json` to set the `<iframe src>`, CI still builds and deploys the **Guest preview channel first**, captures the deployed URL, writes that origin into `apps/host/public/assets/config.json`, and then builds and deploys the **Host preview channel**.
    - When the PR closes, `firebase-hosting-pull-request-cleanup.yml` deletes the `pr-<N>` preview channels on both Hosting sites.
 3. **Atomic production release (`firebase-hosting-merge.yml`)**:
    - Merging to `main` re-runs the full gate suite, copies the committed `config.production.json` into `assets/config.json` (switching to `https://klartext-guest.nooney.dev`, real Gemini, and the production reCAPTCHA Enterprise site key), builds both apps, and runs `firebase deploy --only "hosting,firestore:rules,storage"` so both frontends and the security rules update together.
@@ -582,7 +583,8 @@ To ensure a crash mid-delete can always be resumed on next startup (`UploadPipel
 | Control | Target | Value |
 |---|---|---|
 | **Host CSP** | `hosting[target=host]` | `Content-Security-Policy: frame-ancestors 'none'` |
-| **Guest CSP** | `hosting[target=guest]` | `Content-Security-Policy: frame-ancestors 'self' https://klartext.nooney.dev https://klartext-host.web.app https://klartext-host.firebaseapp.com https://*.web.app http://localhost:*` |
+| **Guest CSP — production** | `hosting[target=guest]` | `Content-Security-Policy: frame-ancestors https://klartext.nooney.dev https://klartext-host.web.app https://klartext-host.firebaseapp.com` |
+| **Guest CSP — preview/emulator** | generated Firebase config | Preview: exactly the paired `klartext-host--pr-N-<hash>.web.app` origin. Emulator: exactly `http://localhost:5050` (or the configured Hosting port). |
 | **Guest Iframe Sandbox** | `<iframe class="guest-frame">` | `sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms allow-downloads"` |
 | **Bus Origin Guard** | Host & Guest adapters | `event.origin === peerOrigin && event.source === sink` |
 
@@ -593,10 +595,10 @@ To ensure a crash mid-delete can always be resumed on next startup (`UploadPipel
 | Workflow / Command | Trigger / Usage | What It Runs |
 |---|---|---|
 | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | Called by PR & merge workflows | `changes` (path filter) → `checks` (`pnpm typecheck && pnpm test`), `rules+integration` (`pnpm test:integration`), `e2e` (`pnpm e2e`) |
-| [`.github/workflows/firebase-hosting-pull-request.yml`](../.github/workflows/firebase-hosting-pull-request.yml) | `pull_request` (`opened`, `synchronize`, `reopened`) | Runs `ci.yml` → builds & deploys Guest preview channel `pr-<N>` → writes Guest preview URL into Host `config.json` → builds & deploys Host preview channel `pr-<N>` |
+| [`.github/workflows/firebase-hosting-pull-request.yml`](../.github/workflows/firebase-hosting-pull-request.yml) | `pull_request` (`opened`, `synchronize`, `reopened`) | Runs `ci.yml` → creates/reuses both preview channels → renders exact Guest preview CSP → builds & deploys Guest preview channel `pr-<N>` → writes Guest preview URL into Host `config.json` → builds & deploys Host preview channel `pr-<N>` |
 | [`.github/workflows/firebase-hosting-pull-request-cleanup.yml`](../.github/workflows/firebase-hosting-pull-request-cleanup.yml) | `pull_request` (`closed`) | Deletes `pr-<N>` preview channels on `klartext-host` and `klartext-guest` |
 | [`.github/workflows/firebase-hosting-merge.yml`](../.github/workflows/firebase-hosting-merge.yml) | `push` to `main` | Runs `ci.yml` → copies `config.production.json` to `config.json` → `pnpm build` → `firebase deploy --only "hosting,firestore:rules,storage"` |
 | `pnpm typecheck` | Local / CI static check | `tsc --noEmit` (Host & packages) + `vue-tsc --noEmit` (Guest) |
 | `pnpm test` | Local / CI unit & conformance | Vitest suites across packages/Guest + Angular unit tests + 3-way `runBusContractConformance` |
-| `pnpm test:integration` | Local / CI emulator integration | `firebase emulators:exec --only auth,firestore,storage` + `scripts/seed.mjs` + rules & repository integration specs |
-| `pnpm e2e` | Local / CI end-to-end | `scripts/build-e2e.mjs` + `firebase emulators:exec --only auth,firestore,storage,hosting` + `scripts/seed.mjs` + Playwright Chromium suite |
+| `pnpm test:integration` | Local / CI emulator integration | renders `firebase.emulator.json` → `firebase --config firebase.emulator.json emulators:exec --only auth,firestore,storage` + `scripts/seed.mjs` + rules & repository integration specs |
+| `pnpm e2e` | Local / CI end-to-end | renders `firebase.emulator.json` → `scripts/build-e2e.mjs` + `firebase --config firebase.emulator.json emulators:exec --only auth,firestore,storage,hosting` + `scripts/seed.mjs` + Playwright Chromium suite |
