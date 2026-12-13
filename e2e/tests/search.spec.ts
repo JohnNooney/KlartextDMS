@@ -52,7 +52,8 @@ test('a German term hits the same Document through its quoted clause; back retur
 
 test('the scope pill widens a Folder-scoped search to All documents', async () => {
   await page().goto('/folder/vertraege');
-  await expect(page().getByRole('heading', { level: 1, name: 'Verträge' })).toBeVisible();
+  // Desktop hides the toolbar Folder title; sidebar selection carries location (issue #193).
+  await expect(page().locator('.tree-row.is-selected')).toContainText('Verträge');
 
   // "tax" hits nothing under Verträge — the tax Document lives at root and
   // Behörden's keyword outside the subtree.
@@ -71,7 +72,7 @@ test('the scope pill widens a Folder-scoped search to All documents', async () =
 
   // A Folder result browses into it.
   await rows.first().click();
-  await expect(page().getByRole('heading', { level: 1, name: 'Behörden' })).toBeVisible();
+  await expect(page().locator('.tree-row.is-selected')).toContainText('Behörden');
 });
 
 test('folded diacritics find Behörden and normalized v1 Extractions answer too', async () => {

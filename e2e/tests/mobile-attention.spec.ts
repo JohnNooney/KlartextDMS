@@ -9,6 +9,7 @@ import {
   expectNoHorizontalOverflow,
   SEED_USER,
   signedInPage,
+  tile,
   toast,
 } from './support';
 
@@ -203,6 +204,6 @@ test('a settled scope with zero pending Action Items renders no phone attention 
   await page().goto('/folder/internet');
   await expect(page().getByRole('heading', { level: 1, name: 'Internet & Mobilfunk' })).toBeVisible();
   // The scope is not empty: its ready Document is visible, yet there is no banner.
-  await expect(page().getByRole('button', { name: /Kündigungsbestätigung Mobilfunk/ })).toBeVisible();
+  await expect(tile(page(), 'Kündigungsbestätigung Mobilfunk')).toBeVisible();
   await expect(page().getByRole('region', { name: 'Needs your attention' })).toHaveCount(0);
 });
