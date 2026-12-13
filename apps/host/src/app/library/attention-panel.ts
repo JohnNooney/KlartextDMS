@@ -1,15 +1,7 @@
-import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, DestroyRef, inject, input, output, signal, viewChild } from '@angular/core';
-import {
-  collapsedOccurrencesLabel,
-  formatOccurrenceDate,
-  localIsoDate,
-  occurrenceListEntries,
-  type ActionItemOccurrence,
-  type ActionItemOccurrenceState,
-  type OccurrenceListEntry,
-} from '@klartext/bus-contract';
+import { localIsoDate } from '@klartext/bus-contract';
 import type { AttentionGroup, AttentionGroupKey, AttentionItem } from './attention-overview';
+import { AttentionOccurrences } from './attention-occurrences';
 import { ModalSurface } from './modal-surface';
 import { Sheet, type SheetDetent } from '../sheet';
 import { SheetHandle } from '../sheet-handle';
@@ -51,7 +43,7 @@ interface CardItem {
   selector: 'app-attention-panel',
   templateUrl: './attention-panel.html',
   styleUrls: ['./attention-panel.scss', '../sheet.scss'],
-  imports: [ModalSurface, NgTemplateOutlet, Sheet, SheetHandle],
+  imports: [AttentionOccurrences, ModalSurface, Sheet, SheetHandle],
 })
 export class AttentionPanel {
   private readonly sheet = viewChild(Sheet);
@@ -76,11 +68,6 @@ export class AttentionPanel {
   private readonly occurrenceDetailOpen = signal<Record<string, boolean>>({});
   private readonly occurrenceShowAll = signal<Record<string, boolean>>({});
   protected readonly toggle = (open: boolean): boolean => !open;
-  protected readonly occurrenceStateLabels: Record<ActionItemOccurrenceState, string> = {
-    done: 'Done',
-    missed: 'Missed',
-    pending: 'Pending',
-  };
   /** Phone presentation (≤768px): the Count banner replaces the card's item rows. */
   protected readonly mobile = signal(false);
 
@@ -169,12 +156,8 @@ export class AttentionPanel {
     this.occurrenceDetailOpen.update((open) => ({ ...open, [key]: open[key] !== true }));
   }
 
-  protected occurrenceEntries(item: AttentionItem): OccurrenceListEntry[] {
-    return occurrenceListEntries(
-      item.occurrences,
-      item.oldestUnfinishedOccurrence?.dueDate,
-      this.occurrenceShowAll()[this.occurrenceKey(item)] === true,
-    );
+  protected occurrencesShowAll(item: AttentionItem): boolean {
+    return this.occurrenceShowAll()[this.occurrenceKey(item)] === true;
   }
 
   protected showAllOccurrences(item: AttentionItem): void {
@@ -182,28 +165,12 @@ export class AttentionPanel {
     this.occurrenceShowAll.update((shown) => ({ ...shown, [key]: true }));
   }
 
-  protected isOldestUnfinished(item: AttentionItem, occurrence: ActionItemOccurrence): boolean {
-    return occurrence.dueDate === item.oldestUnfinishedOccurrence?.dueDate;
-  }
-
-  protected occurrenceDate(occurrence: ActionItemOccurrence): string {
-    return formatOccurrenceDate(occurrence.dueDate);
-  }
-
-  protected collapsedOccurrencesLabel(count: number): string {
-    return collapsedOccurrencesLabel(count);
-  }
-
-  /** The shared re-analysis backlog explanation — anchored at trackingFrom, as in the Guest. */
-  protected documentDateExplanation(item: AttentionItem): string | null {
-    if (
-      item.trackingFrom === null ||
-      item.trackingFrom >= item.extractionDateIso ||
-      item.missedCount === 0
-    ) {
-      return null;
-    }
-    return `Occurrence history starts ${formatOccurrenceDate(item.trackingFrom)}. Re-analysis keeps history from the original Document date rather than starting it today.`;
+  protected occurrenceDoneToggle(
+    item: AttentionItem,
+    event: { done: boolean; occurrenceDueDate: string },
+  ): void {
+    if (event.done) this.markOccurrenceDone(item, event.occurrenceDueDate);
+    else this.undoOccurrence(item, event.occurrenceDueDate);
   }
 
   protected markOccurrenceDone(item: AttentionItem, occurrenceDueDate: string): void {

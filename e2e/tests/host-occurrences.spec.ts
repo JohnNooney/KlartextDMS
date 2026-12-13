@@ -46,7 +46,10 @@ function fullDate(iso: string): string {
   }).format(new Date(`${iso}T00:00:00Z`));
 }
 
-async function exerciseSeeAllOccurrenceJourney(page: Page): Promise<void> {
+async function exerciseSeeAllOccurrenceJourney(
+  page: Page,
+  options: { checkOverflow?: boolean } = {},
+): Promise<void> {
   const overview = page.getByRole('region', { name: 'Needs your attention' });
   await overview.getByRole('button', { name: /See All/ }).click();
   const sheet = page.getByRole('dialog', { name: 'Needs your attention' });
@@ -75,6 +78,10 @@ async function exerciseSeeAllOccurrenceJourney(page: Page): Promise<void> {
   await undoOldest.click();
   await expect(markOldest).toBeVisible();
   await expect(row.locator('[data-occurrence-row]').getByText('Missed', { exact: true }).first()).toBeVisible();
+
+  // Measure while the expanded leading-action row is still on screen; once
+  // the sheet closes there is nothing left for this check to prove.
+  if (options.checkOverflow) await expectNoHorizontalOverflow(page);
 
   await sheet.getByRole('button', { name: 'Close' }).click();
   await expect(sheet).toBeHidden();
@@ -108,6 +115,5 @@ test('the Host phone Count banner opens See All occurrence detail without horizo
   const banner = overview.getByRole('button', { name: /See All/ });
   await expect(banner).toContainText(/\d+ items need your attention/);
 
-  await exerciseSeeAllOccurrenceJourney(page());
-  await expectNoHorizontalOverflow(page());
+  await exerciseSeeAllOccurrenceJourney(page(), { checkOverflow: true });
 });

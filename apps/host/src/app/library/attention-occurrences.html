@@ -1,0 +1,53 @@
+<button
+  type="button"
+  class="sheet-occurrences-toggle"
+  [attr.aria-expanded]="open()"
+  (click)="toggleRequested.emit()"
+>
+  <svg class="chevron" [class.is-open]="open()" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+  Occurrence detail
+</button>
+@if (open()) {
+  <div class="sheet-occurrences-body">
+    @if (documentDateExplanation(); as explanation) {
+      <p class="sheet-occurrences-note">{{ explanation }}</p>
+    }
+    <ol class="sheet-occurrence-list">
+      @for (entry of entries(); track entry.key) {
+        @if (entry.kind === 'collapsed') {
+          <li class="sheet-occurrence-collapsed">
+            <button type="button" (click)="showAllRequested.emit()">
+              {{ collapsedOccurrencesLabel(entry.count) }}
+            </button>
+          </li>
+        } @else {
+          <li class="sheet-occurrence-row" data-occurrence-row [attr.data-state]="entry.occurrence.state">
+            <time [attr.datetime]="entry.occurrence.dueDate">{{ occurrenceDate(entry.occurrence) }}</time>
+            <span class="sheet-occurrence-state" data-occurrence-state [attr.data-state]="entry.occurrence.state">
+              {{ occurrenceStateLabels[entry.occurrence.state] }}
+            </span>
+            <span class="sheet-occurrence-spacer" aria-hidden="true"></span>
+            @if (entry.occurrence.state === 'done') {
+              <button
+                type="button"
+                class="sheet-occurrence-action"
+                [attr.aria-label]="'Undo ' + occurrenceDate(entry.occurrence)"
+                (click)="undoOccurrence(entry.occurrence.dueDate)"
+              >
+                Undo
+              </button>
+            } @else if (isOldestUnfinished(entry.occurrence)) {
+              <button
+                type="button"
+                class="sheet-occurrence-action"
+                (click)="markOccurrenceDone(entry.occurrence.dueDate)"
+              >
+                Mark {{ occurrenceDate(entry.occurrence) }} done
+              </button>
+            }
+          </li>
+        }
+      }
+    </ol>
+  </div>
+}
