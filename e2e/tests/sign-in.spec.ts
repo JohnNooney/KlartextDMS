@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { signIn } from './support';
+import { resetEmulatorToSeed, signIn } from './support';
+
+test.beforeAll(resetEmulatorToSeed);
 
 // Journey: the sign-in gate guards the library; sign-out returns to it.
 test('the gate leads to the library and sign-out returns to the gate', async ({ page }) => {

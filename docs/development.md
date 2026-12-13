@@ -11,9 +11,11 @@ pointing at the Guest on :5055) and runs
 `firebase emulators:exec --only auth,firestore,storage,hosting "node scripts/seed.mjs && pnpm test:e2e"`.
 First run needs `pnpm --filter @klartext/e2e exec playwright install chromium`.
 To iterate, keep
-`firebase emulators:start --only auth,firestore,storage,hosting` running,
-`node scripts/seed.mjs` once, and rerun `pnpm test:e2e` (optionally with a spec
-path via `pnpm --filter @klartext/e2e exec playwright test tests/<file>`).
+`pnpm exec firebase emulators:start --only auth,firestore,storage,hosting` running
+and rerun `pnpm test:e2e` (optionally with a spec path via
+`pnpm --filter @klartext/e2e exec playwright test tests/<file>`). Each spec file
+restores the seed itself; `node scripts/seed.mjs` is only needed to reset a
+running emulator by hand.
 
 `pnpm screenshots` is the same harness scoped to
 `e2e/tests/screenshots.spec.ts`, which rewrites the committed
