@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { seedEmulator } from '../../scripts/seed.mjs';
 import {
   expect,
   test,
@@ -38,6 +39,9 @@ export const goldenExtraction = (): FixtureExtraction =>
 /** A per-run suffix so names created by one run never collide with another's. */
 export const unique = (label: string): string => `${label} ${Date.now().toString(36)}`;
 
+/** Restores Auth, Firestore, and Storage to the deterministic seed (issue #180). */
+export const resetEmulatorToSeed = seedEmulator;
+
 /** Signs in through the real Email/Password form and waits for the library. */
 export async function signIn(page: Page): Promise<void> {
   await page.goto('/');
@@ -48,14 +52,16 @@ export async function signIn(page: Page): Promise<void> {
 }
 
 /**
- * One signed-in page shared by every test in the file — sign-in happens once
- * per file (issue #34). Call at the top of a spec file; the specs in that file
+ * One signed-in page shared by every test in the file — the emulator is
+ * restored to the deterministic seed and sign-in happens once per file
+ * (issues #34/#180). Call at the top of a spec file; the specs in that file
  * run serially against the returned page.
  */
 export function signedInPage(contextOptions?: BrowserContextOptions): () => Page {
   let page: Page;
   test.describe.configure({ mode: 'serial' });
   test.beforeAll(async ({ browser }) => {
+    await resetEmulatorToSeed();
     page = await browser.newPage(contextOptions);
     await signIn(page);
   });

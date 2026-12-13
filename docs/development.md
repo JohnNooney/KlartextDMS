@@ -13,8 +13,10 @@ with `--config firebase.emulator.json` over `node scripts/seed.mjs && pnpm test:
 First run needs `pnpm --filter @klartext/e2e exec playwright install chromium`.
 To iterate, run `pnpm firebase:emulator-config`, keep
 `firebase --config firebase.emulator.json emulators:start --only auth,firestore,storage,hosting`
-running, run `node scripts/seed.mjs` once, and rerun `pnpm test:e2e` (optionally
-with a spec path via `pnpm --filter @klartext/e2e exec playwright test tests/<file>`).
+running, and rerun `pnpm test:e2e` (optionally with a spec path via
+`pnpm --filter @klartext/e2e exec playwright test tests/<file>`). Each spec file
+restores the seed itself; `node scripts/seed.mjs` is only needed to reset a
+running emulator by hand.
 
 `pnpm screenshots` is the same harness scoped to
 `e2e/tests/screenshots.spec.ts`, which rewrites the committed

@@ -1,11 +1,11 @@
 /**
  * Deterministic emulator seed (issues #9, #20, #22).
  *
- * Creates the demo Auth user, the prototype Folder tree, and the fixture
- * Documents — stored v2 and v1 (Outdated) Extractions, one without to exercise
- * first-time processing, and one recorded failure for Batch re-analysis
- * (issue #158). Ids are stable so the fake AI provider and e2e tests can key off
- * them; fixture Extractions in packages/bus-contract/src/fixtures/extractions.json
+ * Clears the emulators and creates the demo Auth user, the prototype Folder
+ * tree, and the fixture Documents — stored v2 and v1 (Outdated) Extractions,
+ * one without to exercise first-time processing, and one recorded failure for
+ * Batch re-analysis (issue #158). Ids are stable so the fake AI provider and
+ * e2e tests can key off them; fixture Extractions in packages/bus-contract/src/fixtures/extractions.json
  * are what the Guest's fake provider returns (issue #30).
  *
  * Run via `pnpm seed` (firebase emulators:exec … --export-on-exit), which
@@ -13,6 +13,7 @@
  * `firebase emulators:start --import` loads.
  */
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -207,60 +208,102 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 const bucket = getStorage(app).bucket();
 
-try {
-  await auth.getUser(USER.uid);
-} catch {
+/** Removes every Auth user, Firestore document, and Storage object the emulators hold. */
+async function clearEmulators() {
+  const emulatorUrl = (host, path) => `http://${host}${path}`;
+  const projectPath = `/emulator/v1/projects/${PROJECT_ID}`;
+  const clears = [
+    {
+      name: 'Auth',
+      method: 'DELETE',
+      target: emulatorUrl(process.env.FIREBASE_AUTH_EMULATOR_HOST, `${projectPath}/accounts`),
+    },
+    {
+      name: 'Firestore',
+      method: 'DELETE',
+      target: emulatorUrl(process.env.FIRESTORE_EMULATOR_HOST, `${projectPath}/databases/(default)/documents`),
+    },
+    {
+      name: 'Storage',
+      method: 'POST',
+      target: emulatorUrl(process.env.FIREBASE_STORAGE_EMULATOR_HOST, '/internal/reset'),
+    },
+  ];
+  await Promise.all(
+    clears.map(async ({ name, method, target }) => {
+      const response = await fetch(target, { method });
+      if (!response.ok) {
+        throw new Error(`clearing the ${name} emulator failed: ${response.status} ${await response.text()}`);
+      }
+    }),
+  );
+}
+
+/**
+ * Restores the emulators to the exact deterministic seed. Clearing first is
+ * what makes reseeding idempotent (issue #180): otherwise a Document seeded
+ * without an Extraction keeps the `extractions/current` written by an earlier
+ * run, and leftover uploads, Auth users, and Done marks leak across specs.
+ */
+export async function seedEmulator() {
+  await clearEmulators();
+
   await auth.createUser(USER);
-}
-console.log(`seeded auth user ${USER.email} (${USER.uid})`);
+  console.log(`seeded auth user ${USER.email} (${USER.uid})`);
 
-const batch = db.batch();
-for (const folder of FOLDERS) {
-  batch.set(db.doc(`users/${USER.uid}/folders/${folder.id}`), {
-    id: folder.id,
-    name: folder.name,
-    parentId: folder.parentId,
-    status: 'ready',
-    ...(folder.description ? { description: folder.description } : {}),
-    ...(folder.keywords?.length ? { keywords: folder.keywords } : {}),
-    createdAt: FieldValue.serverTimestamp(),
-    updatedAt: FieldValue.serverTimestamp(),
-  });
-}
-await batch.commit();
-console.log(`seeded ${FOLDERS.length} folders`);
-
-for (const doc of DOCUMENTS) {
-  const bytes = fixture(doc.fixtureFile ?? doc.originalFilename);
-  const storagePath = `users/${USER.uid}/documents/${doc.id}.pdf`;
-  await bucket.file(storagePath).save(bytes, { contentType: 'application/pdf' });
-  await db.doc(`users/${USER.uid}/documents/${doc.id}`).set({
-    id: doc.id,
-    ownerId: USER.uid,
-    title: doc.title,
-    originalFilename: doc.originalFilename,
-    contentType: 'application/pdf',
-    sizeBytes: bytes.length,
-    storagePath,
-    status: 'ready',
-    folderId: doc.folderId,
-    ...(doc.actionItemStates ? { actionItemStates: doc.actionItemStates() } : {}),
-    extractionFailure: doc.extractionFailure
-      ? { ...doc.extractionFailure, failedAt: FieldValue.serverTimestamp() }
-      : null,
-    createdAt: FieldValue.serverTimestamp(),
-    updatedAt: FieldValue.serverTimestamp(),
-  });
-  if (doc.hasExtraction) {
-    const stored = doc.legacyV1From
-      ? { ...legacyV1Fixtures[doc.legacyV1From], documentId: doc.id }
-      : (legacyV1Fixtures[doc.id] ?? extractionFixtures[doc.id]);
-    await db.doc(`users/${USER.uid}/documents/${doc.id}/extractions/current`).set({
-      ...stored,
+  const batch = db.batch();
+  for (const folder of FOLDERS) {
+    batch.set(db.doc(`users/${USER.uid}/folders/${folder.id}`), {
+      id: folder.id,
+      name: folder.name,
+      parentId: folder.parentId,
+      status: 'ready',
+      ...(folder.description ? { description: folder.description } : {}),
+      ...(folder.keywords?.length ? { keywords: folder.keywords } : {}),
       createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
     });
   }
-  console.log(`seeded document ${doc.id} (${doc.title})`);
+  await batch.commit();
+  console.log(`seeded ${FOLDERS.length} folders`);
+
+  for (const doc of DOCUMENTS) {
+    const bytes = fixture(doc.fixtureFile ?? doc.originalFilename);
+    const storagePath = `users/${USER.uid}/documents/${doc.id}.pdf`;
+    await bucket.file(storagePath).save(bytes, { contentType: 'application/pdf' });
+    await db.doc(`users/${USER.uid}/documents/${doc.id}`).set({
+      id: doc.id,
+      ownerId: USER.uid,
+      title: doc.title,
+      originalFilename: doc.originalFilename,
+      contentType: 'application/pdf',
+      sizeBytes: bytes.length,
+      storagePath,
+      status: 'ready',
+      folderId: doc.folderId,
+      ...(doc.actionItemStates ? { actionItemStates: doc.actionItemStates() } : {}),
+      extractionFailure: doc.extractionFailure
+        ? { ...doc.extractionFailure, failedAt: FieldValue.serverTimestamp() }
+        : null,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    if (doc.hasExtraction) {
+      const stored = doc.legacyV1From
+        ? { ...legacyV1Fixtures[doc.legacyV1From], documentId: doc.id }
+        : (legacyV1Fixtures[doc.id] ?? extractionFixtures[doc.id]);
+      await db.doc(`users/${USER.uid}/documents/${doc.id}/extractions/current`).set({
+        ...stored,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    }
+    console.log(`seeded document ${doc.id} (${doc.title})`);
+  }
+
+  console.log('seed complete');
 }
 
-console.log('seed complete');
+const invokedAs = process.argv[1] ? resolve(process.argv[1]) : undefined;
+if (invokedAs === fileURLToPath(import.meta.url)) {
+  await seedEmulator();
+}

@@ -127,6 +127,7 @@ test('the Host’s See All sheet keeps Done items in a collapsed group with un-m
     const target = (await firstRow.locator('.attention-text').textContent())!.trim();
     await firstRow.getByRole('button', { name: 'Mark done' }).click();
     await expect(toast(page(), 'Marked done')).toBeVisible();
+    await expect(overview.locator('.attention-row', { hasText: target })).toHaveCount(0);
 
     await overview.getByRole('button', { name: 'See All' }).click();
     const sheet = page().getByRole('dialog', { name: 'Needs your attention' });
