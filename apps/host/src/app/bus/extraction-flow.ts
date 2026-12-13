@@ -1,6 +1,7 @@
 import { DestroyRef, Injectable, effect, inject, untracked } from '@angular/core';
 import {
   applyDoneOccurrence,
+  isOutdatedExtraction,
   isValidOccurrenceDueDate,
   nextOccurrence,
   normalizeExtractionRecord,
@@ -533,13 +534,16 @@ export class ExtractionFlow implements HostBusProbe {
   private async persist(candidate: ExtractionCandidate): Promise<void> {
     const documentId = candidate.documentId;
     try {
+      // Read before the atomic replace: only a stored Outdated Extraction
+      // opens the schema-upgrade Done remap below.
+      const replaced = await this.extractions.get(documentId);
       await this.extractions.save(documentId, candidate);
       const record =
         (await this.extractions.get(documentId)) ??
         normalizeExtractionRecord({ ...candidate, createdAt: nowTimestamp() });
       if (this.docById(documentId)) this.store.setExtraction(documentId, record);
       this.store.clearExtractionJob(documentId);
-      await this.reconcileActionItemStatesOnSave(documentId, record);
+      await this.reconcileActionItemStatesOnSave(documentId, record, replaced);
       const doc = this.docById(documentId);
       const member = this.batch?.isMember(documentId) ?? false;
       if (doc && this.open.docId() === documentId) {
@@ -679,20 +683,21 @@ export class ExtractionFlow implements HostBusProbe {
   }
 
   /**
-   * Reconciles persisted state with a newly saved Extraction (issue #188,
+   * Reconciles persisted state with a newly saved Extraction (issues #188/#189,
    * ADR 0013): unchanged monthly schedules retain sparse history; newly
    * discovered monthly items and changed computability reset to the original
-   * Document `createdAt` as their uncapped baseline; orphaned keys are then
-   * pruned. A schema-upgrade remap gets its chance before this in the next
-   * slice — this method is the pruning backstop, not the remap.
+   * Document `createdAt` as their uncapped baseline. Replacing an Outdated
+   * Extraction first gives orphaned Done marks the schema-upgrade remap;
+   * keys that still do not belong to the new Extraction are then pruned.
    */
   private async reconcileActionItemStatesOnSave(
     documentId: string,
     record: ExtractionRecord,
+    replaced: ExtractionRecord | null,
   ): Promise<void> {
     const doc = this.docById(documentId);
     if (!doc) return;
-    const next = reconcileActionItemStates(doc, record, { kind: 'document-created' });
+    const next = reconcileActionItemStates(doc, record, { kind: 'document-created', replaced });
     if (!next) return;
     try {
       await this.documents.setActionItemStates(documentId, next);
@@ -707,13 +712,14 @@ export class ExtractionFlow implements HostBusProbe {
 }
 
 type ActionItemStateReconciliation =
-  | { kind: 'document-created' }
+  | { kind: 'document-created'; replaced: ExtractionRecord | null }
   | { kind: 'lazy-cutover'; cutover: string; convertedDoneAt: string };
 
 /**
  * Computes the canonical state map for an Extraction. `document-created`
- * is the Extraction-save path: it prunes orphaned ids and starts reset
- * monthly schedules at the original Document `createdAt`. `lazy-cutover`
+ * is the Extraction-save path: a schema upgrade first remaps eligible Done
+ * marks, ordinary orphan pruning follows, and reset monthly schedules start
+ * at the original Document `createdAt`. `lazy-cutover`
  * is the one-time pre-v2.1 library-load path: it starts monthly tracking on
  * the backfill day, converts one exact legacy `doneThrough`, and leaves
  * unrelated keys untouched.
@@ -727,6 +733,9 @@ function reconcileActionItemStates(
   const next: ActionItemStates = { ...current };
 
   if (mode.kind === 'document-created') {
+    if (mode.replaced && isOutdatedExtraction(mode.replaced)) {
+      carrySchemaUpgradeDoneMarks(next, mode.replaced, record);
+    }
     const keep = new Set(record.actionItems.map((item) => item.id));
     for (const id of Object.keys(next)) {
       if (!keep.has(id)) delete next[id];
@@ -765,6 +774,73 @@ function reconcileActionItemStates(
   }
 
   return sameActionItemStates(current, next) ? null : next;
+}
+
+/**
+ * The schema-upgrade exception (issue #189, ADR 0013): an orphaned key whose
+ * Outdated-Extraction Action Item quotation names exactly one new Action Item
+ * moves to that item before pruning. Ambiguity, absence, and Key-Takeaway-only
+ * resurfacing all leave the key to prune. `states` is the mutable working copy
+ * owned by `reconcileActionItemStates`.
+ */
+function carrySchemaUpgradeDoneMarks(
+  states: ActionItemStates,
+  replaced: ExtractionRecord,
+  record: ExtractionRecord,
+): void {
+  const keep = new Set(record.actionItems.map((item) => item.id));
+  const replacedById = new Map(replaced.actionItems.map((item) => [item.id, item]));
+  for (const [orphanId, state] of Object.entries(states)) {
+    if (keep.has(orphanId)) continue;
+    const orphanedItem = replacedById.get(orphanId);
+    if (!orphanedItem) continue;
+    const matches = record.actionItems.filter(
+      (item) => item.sourceQuote === orphanedItem.sourceQuote,
+    );
+    if (matches.length !== 1) continue;
+    const target = matches[0]!;
+    const carried = schemaUpgradeDoneState(state, target);
+    // A state already keyed to the replacement Extraction is authoritative;
+    // the older orphan must not overwrite it and then prunes normally.
+    if (carried && states[target.id] === undefined) states[target.id] = carried;
+  }
+}
+
+/** Converts one flat schema-upgrade mark for its unique target; anything else is dropped. */
+function schemaUpgradeDoneState(
+  state: ActionItemDoneState,
+  target: IdentifiedActionItem,
+): ActionItemDoneState | null {
+  const doneAt = 'doneAt' in state && typeof state.doneAt === 'string' ? state.doneAt : null;
+  if (doneAt === null) return null;
+  const fingerprint = scheduleFingerprint(target.timing);
+  if (fingerprint === null) return { doneAt };
+
+  const dayOfMonth = monthlyDayOfMonth(target);
+  const markedAt = new Date(doneAt);
+  if (dayOfMonth === undefined || Number.isNaN(markedAt.getTime())) return null;
+  const occurrenceDueDate = occurrenceContainingDoneAt(dayOfMonth, markedAt);
+  return {
+    trackingFrom: occurrenceDueDate,
+    scheduleFingerprint: fingerprint,
+    doneOccurrences: { [occurrenceDueDate]: { doneAt } },
+  };
+}
+
+/**
+ * The clamped Occurrence whose monthly cycle contains `doneAt`: the current
+ * local month's Occurrence when the mark is on or after it, otherwise the
+ * previous local month's Occurrence. The containing due date never lies after
+ * the mark, so the conversion does not fabricate pre-mark Overdue history.
+ */
+function occurrenceContainingDoneAt(dayOfMonth: number, doneAt: Date): string {
+  const doneIso = localIso(doneAt);
+  const currentMonthOccurrence = nextOccurrence(dayOfMonth, `${doneIso.slice(0, 7)}-01`);
+  if (doneIso >= currentMonthOccurrence) return currentMonthOccurrence;
+
+  // Noon avoids any time-zone transition ambiguity around local midnight.
+  const previousMonth = new Date(doneAt.getFullYear(), doneAt.getMonth() - 1, 1, 12);
+  return nextOccurrence(dayOfMonth, localIso(previousMonth));
 }
 
 /** Converts only an exact post-cutover legacy watermark; no earlier history is fabricated. */

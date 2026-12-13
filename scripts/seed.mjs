@@ -128,8 +128,9 @@ const DOCUMENTS = [
   // Batch re-analysis (issue #158, ADR 0015): more Outdated Extractions across
   // a parent Folder (Versicherungen) and its nested Folder (Krankenversicherung),
   // so "Outdated format" counts differ by scope. They reuse the TK fixture's
-  // bytes and v1 Extraction, re-stamped; the fake provider answers unknown ids
-  // with the golden v2 Extraction, so a batch run upgrades them.
+  // bytes and v1 Extraction, re-stamped. Hausrat additionally has a v2 fixture
+  // copy so its seeded Done mark exercises schema-upgrade carry-over; other
+  // unknown ids still fall back to the golden v2 Extraction.
   ...[
     { id: 'doc-haftpflicht', title: 'Haftpflichtversicherung', folderId: 'versicherungen' },
     { id: 'doc-hausrat', title: 'Hausratversicherung', folderId: 'versicherungen' },

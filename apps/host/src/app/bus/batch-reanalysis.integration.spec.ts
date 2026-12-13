@@ -16,8 +16,13 @@ import { Router } from '@angular/router';
 import { NEVER } from 'rxjs';
 import { setDoc } from 'firebase/firestore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { LegacyExtractionRecordV1, SessionUser } from '@klartext/bus-contract';
+import type {
+  ExtractionCandidate,
+  LegacyExtractionRecordV1,
+  SessionUser,
+} from '@klartext/bus-contract';
 import {
+  actionItemId,
   CURRENT_EXTRACTION_SCHEMA_VERSION,
   goldenFixtureMessages,
   legacyV1ExtractionFixtures,
@@ -115,7 +120,7 @@ describe('BatchReanalysis (emulator)', () => {
     return record.id;
   }
 
-  function start() {
+  function start(candidateFor?: (documentId: string) => ExtractionCandidate) {
     const user: SessionUser = { uid: host.uid, displayName: 'Integration', email: null };
     TestBed.configureTestingModule({
       providers: [
@@ -165,7 +170,8 @@ describe('BatchReanalysis (emulator)', () => {
       runJob: async ({ document }) => {
         runOrder.push(document.documentId);
         return {
-          ...(seededExtractionFixtures[document.documentId] ??
+          ...(candidateFor?.(document.documentId) ??
+            seededExtractionFixtures[document.documentId] ??
             goldenFixtureMessages.AI_PROCESSING_SUCCESS.payload.extraction),
           documentId: document.documentId,
         };
@@ -201,6 +207,51 @@ describe('BatchReanalysis (emulator)', () => {
     expect(CURRENT_EXTRACTION_SCHEMA_VERSION).toBe(2);
     expect(toasts.toasts().map((t) => t.title)).toContain('Re-analyzed 2 documents');
     await until(() => candidates()?.outdated.length === 0);
+  });
+
+  it('carries a Done mark when a schema-upgraded Extraction replaces an Outdated Extraction', async () => {
+    const folder = await folders.create({ name: 'Schema upgrade carry', parentId: null });
+    createdFolders.push(folder.id);
+    const documentId = await seedOutdated(folder.id, 'Upgrade carry');
+    const legacyItem = legacyV1ExtractionFixtures['doc-versicherungsschein']!.keyTakeaways.find(
+      (takeaway) => takeaway.importance === 'CRITICAL',
+    )!;
+    const orphanedId = actionItemId({
+      sourceQuote: legacyItem.sourceQuote,
+      timing: { kind: 'NONE' },
+    });
+    const doneAt = '2026-10-20T08:00:00.000Z';
+    await documents.setActionItemStates(documentId, {
+      [orphanedId]: { doneAt },
+      ai_orphan: { doneAt: '2026-10-19T08:00:00.000Z' },
+    });
+    const target = {
+      text: 'Switch insurer by 31 January',
+      sourceQuote: legacyItem.sourceQuote,
+      page: 1,
+      timing: { kind: 'FIXED_DATE' as const, dueDate: '2026-01-31' },
+    };
+    const upgradedCandidate = (): ExtractionCandidate => ({
+      ...goldenFixtureMessages.AI_PROCESSING_SUCCESS.payload.extraction,
+      documentId,
+      actionItems: [target],
+      keyTakeaways: [],
+    });
+    const { batch } = start(upgradedCandidate);
+    const candidates = batch.candidates(folder.id);
+    await until(() => candidates()?.outdated.some((doc) => doc.id === documentId) === true);
+
+    expect(batch.start(folder.id, 'outdated')).toBe(true);
+    await until(() => !batch.progress().running);
+
+    const saved = (await documents.list()).find((doc) => doc.id === documentId);
+    const targetId = actionItemId(target);
+    expect((await extractions.get(documentId))?.schemaVersion).toBe(
+      CURRENT_EXTRACTION_SCHEMA_VERSION,
+    );
+    expect(saved?.actionItemStates?.[targetId]).toEqual({ doneAt });
+    expect(saved?.actionItemStates?.[orphanedId]).toBeUndefined();
+    expect(saved?.actionItemStates?.['ai_orphan']).toBeUndefined();
   });
 
   it('startSelected queues the eligible explicit subset as ordinary batch Extraction Jobs', async () => {

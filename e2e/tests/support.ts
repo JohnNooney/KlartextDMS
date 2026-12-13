@@ -24,7 +24,7 @@ interface FixtureExtraction {
   keyTakeaways: { text: string }[];
 }
 
-/** The seeded Extractions keyed by documentId — what the seed stores and the fake provider returns. */
+/** The fixture Extractions keyed by documentId — what the fake provider returns for seeded Documents. */
 export const seededExtraction = (documentId: string): FixtureExtraction =>
   (JSON.parse(readFileSync(repoFile('packages/bus-contract/src/fixtures/extractions.json'), 'utf8')) as
     Record<string, FixtureExtraction>)[documentId]!;

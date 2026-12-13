@@ -151,6 +151,17 @@ test('a batch over a nested Folder runs from the nudge; an upload mid-batch runs
   await expect(meta).not.toContainText('earlier analysis format');
   await restore();
   await expect(tile(page(), title)).toBeVisible();
+
+  // Issue #189: Hausrat's seeded flat Done mark found the same quotation on
+  // its upgraded v2 Action Item, so it remains in the Done group under the new id.
+  await page().goto('/folder/versicherungen/doc/doc-hausrat');
+  const attention = guestPanel(page()).locator('[data-section="attention"]');
+  const doneToggle = attention.getByRole('button', { name: 'Done (1)' });
+  await expect(doneToggle).toBeVisible();
+  await doneToggle.click();
+  await expect(
+    attention.getByText('Your contribution rises by 0.4 percentage points from 1 January.'),
+  ).toBeVisible();
 });
 
 test('cancelling mid-batch drops the unstarted members', async () => {

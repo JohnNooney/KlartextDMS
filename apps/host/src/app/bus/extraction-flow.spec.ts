@@ -3,8 +3,23 @@ import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { NEVER } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
-import { actionItemId, nextOccurrence, scheduleFingerprint } from '@klartext/bus-contract';
-import type { ActionTiming, ExtractionRecord, JobDocument, Session, SessionUser } from '@klartext/bus-contract';
+import {
+  actionItemId,
+  nextOccurrence,
+  normalizeExtractionRecord,
+  scheduleFingerprint,
+} from '@klartext/bus-contract';
+import type {
+  ActionItem,
+  ActionItemStates,
+  ActionTiming,
+  ExtractionRecord,
+  JobDocument,
+  KeyTakeaway,
+  LegacyExtractionRecordV1,
+  Session,
+  SessionUser,
+} from '@klartext/bus-contract';
 import { AuthService } from '../auth.service';
 import {
   DOCUMENT_REPOSITORY,
@@ -615,7 +630,7 @@ describe('ExtractionFlow — reminder requests (issue #122)', () => {
 // computable monthly item's one targeted Occurrence sparsely, answers every
 // write (and failure) with the authoritative map, and prunes orphaned keys
 // when a new Extraction is saved.
-describe('ExtractionFlow — Action Item Done marks (issue #144)', () => {
+describe('ExtractionFlow — Action Item Done marks (issues #144/#188/#189)', () => {
   const recurringRecord = (documentId: string): ExtractionRecord => ({
     ...storedRecord(documentId),
     actionItems: [
@@ -661,6 +676,81 @@ describe('ExtractionFlow — Action Item Done marks (issue #144)', () => {
   });
   const documentCreatedIso = (createdAt: { seconds: number }): string =>
     localIso(new Date(createdAt.seconds * 1000));
+
+  const schemaUpgradeQuote = 'Sonderkündigungsrecht bis zum 31. Januar';
+  const flatDoneId = (sourceQuote: string) =>
+    actionItemId({ sourceQuote, timing: { kind: 'NONE' } });
+  const fixedDateAction = (sourceQuote: string): ActionItem => ({
+    text: 'Switch insurer by 31 January',
+    sourceQuote,
+    page: 1,
+    timing: { kind: 'FIXED_DATE', dueDate: '2026-01-31' },
+  });
+  const monthlyUpgradeAction = (sourceQuote: string, dayOfMonth = 25): ActionItem => ({
+    text: 'Pay the monthly charge',
+    sourceQuote,
+    page: 1,
+    timing: monthlyTiming(dayOfMonth),
+  });
+
+  function legacyRecordWithAction(documentId: string, sourceQuote: string): ExtractionRecord {
+    const legacy: LegacyExtractionRecordV1 = {
+      documentId,
+      schemaVersion: 1,
+      promptVersion: 'klartext-extraction-v1',
+      model: 'schema-upgrade-test',
+      documentType: 'HEALTH_INSURANCE',
+      sourceLanguage: 'de',
+      extractionStatus: 'COMPLETE',
+      plainEnglishSummary: 'An Outdated Extraction fixture.',
+      keyTakeaways: [
+        {
+          text: 'Switch insurer by 31 January',
+          importance: 'CRITICAL',
+          sourceQuote,
+          page: 1,
+        },
+      ],
+      createdAt: { seconds: 1_700_000_000, nanoseconds: 0 },
+    };
+    return normalizeExtractionRecord(legacy);
+  }
+
+  /** Saves `actionItems` over a stored v1 Extraction carrying one flat Done mark. */
+  async function runSchemaUpgrade(options: {
+    actionItems: ActionItem[];
+    keyTakeaways?: KeyTakeaway[];
+    extraStates?: ActionItemStates;
+    sourceQuote?: string;
+    doneAt?: string;
+  }) {
+    const sourceQuote = options.sourceQuote ?? schemaUpgradeQuote;
+    const doneAt = options.doneAt ?? '2026-10-20T08:00:00.000Z';
+    const sourceId = flatDoneId(sourceQuote);
+    const repository = new FakeDocumentRepository();
+    const doc = await repository.seed({
+      status: 'ready',
+      actionItemStates: {
+        ...(options.extraStates ?? {}),
+        [sourceId]: { doneAt },
+      },
+    });
+    const { extractions, flow, tick } = setup(repository);
+    extractions.records.set(doc.id, legacyRecordWithAction(doc.id, sourceQuote));
+    tick();
+    await flush();
+
+    flow.jobSucceeded('job-1', {
+      ...candidate(doc.id),
+      actionItems: options.actionItems,
+      keyTakeaways: options.keyTakeaways ?? [],
+    });
+    await flush();
+    tick();
+    await flush();
+
+    return { repository, doc, sourceId, doneAt };
+  }
 
   it('a Guest mark-done request persists the mark on the DocumentRecord', async () => {
     const repository = new FakeDocumentRepository();
@@ -1127,6 +1217,119 @@ describe('ExtractionFlow — Action Item Done marks (issue #144)', () => {
     expect(repository.records.get(doc.id)!.actionItemStates?.[id]).toEqual({
       trackingFrom: documentCreatedIso(doc.createdAt),
       scheduleFingerprint: scheduleFingerprint(monthlyTiming()),
+      doneOccurrences: {},
+    });
+  });
+
+  it('a schema upgrade carries a unique exact-quote mark to a non-computable target verbatim', async () => {
+    const target = fixedDateAction(schemaUpgradeQuote);
+    const targetId = actionItemId(target);
+    const { repository, doc, sourceId, doneAt } = await runSchemaUpgrade({
+      actionItems: [target],
+      extraStates: { ai_unrelated: { doneAt: '2026-10-19T08:00:00.000Z' } },
+    });
+
+    const states = repository.records.get(doc.id)!.actionItemStates!;
+    expect(states[targetId]).toEqual({ doneAt });
+    // The remapped source id and every still-orphaned key prune afterwards.
+    expect(states[sourceId]).toBeUndefined();
+    expect(states['ai_unrelated']).toBeUndefined();
+  });
+
+  it('does not overwrite an existing target state during schema-upgrade remapping', async () => {
+    const target = fixedDateAction(schemaUpgradeQuote);
+    const targetId = actionItemId(target);
+    const existingDoneAt = '2026-11-01T08:00:00.000Z';
+    const { repository, doc, sourceId } = await runSchemaUpgrade({
+      actionItems: [target],
+      extraStates: { [targetId]: { doneAt: existingDoneAt } },
+    });
+
+    const states = repository.records.get(doc.id)!.actionItemStates!;
+    expect(states[targetId]).toEqual({ doneAt: existingDoneAt });
+    expect(states[sourceId]).toBeUndefined();
+  });
+
+  it('drops a schema-upgrade mark when the exact quote is ambiguous on the new Extraction', async () => {
+    const first = fixedDateAction(schemaUpgradeQuote);
+    const second: ActionItem = {
+      ...fixedDateAction(schemaUpgradeQuote),
+      text: 'A second use of the same quotation',
+    };
+    const { repository, doc } = await runSchemaUpgrade({ actionItems: [first, second] });
+
+    expect(repository.records.get(doc.id)!.actionItemStates).toEqual({});
+  });
+
+  it('drops a schema-upgrade mark when the quote resurfaces only as a Key Takeaway', async () => {
+    const { repository, doc } = await runSchemaUpgrade({
+      actionItems: [],
+      keyTakeaways: [
+        {
+          text: 'Switch insurer by 31 January',
+          sourceQuote: schemaUpgradeQuote,
+          page: 1,
+        },
+      ],
+    });
+
+    expect(repository.records.get(doc.id)!.actionItemStates).toEqual({});
+  });
+
+  it('converts a schema-upgrade mark to the containing monthly Occurrence without pre-mark history', async () => {
+    const target = monthlyUpgradeAction(schemaUpgradeQuote, 25);
+    const targetId = actionItemId(target);
+    const doneAt = new Date(2026, 10, 2, 12).toISOString();
+    const { repository, doc, sourceId } = await runSchemaUpgrade({
+      actionItems: [target],
+      doneAt,
+    });
+
+    const states = repository.records.get(doc.id)!.actionItemStates!;
+    expect(states[targetId]).toEqual({
+      trackingFrom: '2026-10-25',
+      scheduleFingerprint: scheduleFingerprint(target.timing),
+      doneOccurrences: { '2026-10-25': { doneAt } },
+    });
+    expect(states[sourceId]).toBeUndefined();
+  });
+
+  it('a v2-to-v2 timing-kind change still resets instead of remapping the flat mark', async () => {
+    const repository = new FakeDocumentRepository();
+    const sourceId = flatDoneId(schemaUpgradeQuote);
+    const doneAt = '2026-10-20T08:00:00.000Z';
+    const doc = await repository.seed({
+      status: 'ready',
+      actionItemStates: { [sourceId]: { doneAt } },
+    });
+    const { extractions, flow, tick } = setup(repository);
+    extractions.records.set(
+      doc.id,
+      normalizeExtractionRecord({
+        ...candidate(doc.id),
+        actionItems: [
+          {
+            text: 'Switch insurer by 31 January',
+            sourceQuote: schemaUpgradeQuote,
+            page: 1,
+            timing: { kind: 'NONE' },
+          },
+        ],
+        createdAt: { seconds: 1_700_000_000, nanoseconds: 0 },
+      }),
+    );
+    tick();
+    await flush();
+
+    const target = monthlyUpgradeAction(schemaUpgradeQuote, 25);
+    flow.jobSucceeded('job-1', { ...candidate(doc.id), actionItems: [target], keyTakeaways: [] });
+    await flush();
+    tick();
+    await flush();
+
+    expect(repository.records.get(doc.id)!.actionItemStates?.[actionItemId(target)]).toEqual({
+      trackingFrom: documentCreatedIso(doc.createdAt),
+      scheduleFingerprint: scheduleFingerprint(target.timing),
       doneOccurrences: {},
     });
   });
