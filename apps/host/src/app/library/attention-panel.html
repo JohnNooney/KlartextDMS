@@ -1,142 +1,160 @@
-<section class="attention" aria-labelledby="attention-title">
-  <div class="attention-head">
-    <button
-      type="button"
-      class="attention-toggle"
-      [attr.aria-expanded]="expanded()"
-      (click)="expanded.update(toggle)"
-    >
-      <svg class="chevron" [class.is-open]="expanded()" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-      <span id="attention-title" class="attention-title">Needs your attention</span>
-      @if (!reading() && count() > 0) {
-        <span class="attention-count">{{ count() }}</span>
-      }
-    </button>
-    @if (expanded() && count() + done().length > 0) {
-      <button type="button" class="attention-see-all" (click)="showSheet()">See All</button>
-    }
-  </div>
-
-  @if (expanded()) {
-    @if (reading(); as progress) {
-      <p class="attention-note" role="status">
-        <span class="spinner" aria-hidden="true"></span>
-        Reading {{ progress.read }} of {{ progress.total }} documents…
-      </p>
-    } @else if (count() === 0) {
-      <p class="attention-note">Nothing needs your attention.</p>
-    }
-    @for (row of cardItems(); track row.item.id) {
-      <div class="attention-row">
-        <button type="button" class="attention-done-check" (click)="markDone(row.item)" title="Mark done" aria-label="Mark done">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>
-        </button>
-        <button type="button" class="attention-remind" (click)="remind(row.item)" title="Add reminder" aria-label="Add reminder">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M12 13v4M10 15h4"/></svg>
-        </button>
-        <button type="button" class="attention-hit" (click)="open(row.item)">
-          <span class="attention-text">{{ row.item.text }}</span>
-          @if (row.when) {
-            <span class="attention-when" [attr.data-urgency]="row.key">{{ row.when }}</span>
-          }
-          <svg class="attention-disclosure" width="8" height="13" viewBox="0 0 8 13" aria-hidden="true"><path d="M1.5 1.5 6.5 6.5 1.5 11.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-      </div>
-    }
+@if (mobile()) {
+  <!-- Phone Count banner (issue #182): no rows, chevron, or Urgency split —
+       the whole banner is the See All affordance. -->
+  @if (showMobileBanner()) {
+    <section class="attention attention-mobile" aria-label="Needs your attention">
+      <button type="button" class="attention-banner" (click)="showSheet()">
+        <span class="attention-banner-line">
+          <strong>{{ countText() }}</strong>
+          <span class="attention-banner-see-all">See All</span>
+        </span>
+        @if (reading(); as progress) {
+          <span class="attention-reading" role="status">
+            <span class="spinner" aria-hidden="true"></span>
+            Reading {{ progress.read }} of {{ progress.total }} documents…
+          </span>
+        }
+      </button>
+    </section>
   }
+} @else {
+  <!-- Desktop keeps the collapsible top-three card (issue #182). -->
+  <section class="attention" aria-labelledby="attention-title">
+    <div class="attention-head">
+      <button
+        type="button"
+        class="attention-toggle"
+        [attr.aria-expanded]="expanded()"
+        (click)="expanded.update(toggle)"
+      >
+        <svg class="chevron" [class.is-open]="expanded()" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        <span id="attention-title" class="attention-title">Needs your attention</span>
+        @if (!reading() && count() > 0) {
+          <span class="attention-count">{{ count() }}</span>
+        }
+      </button>
+      @if (expanded() && count() + done().length > 0) {
+        <button type="button" class="attention-see-all" (click)="showSheet()">See All</button>
+      }
+    </div>
 
-  @if (sheetOpen()) {
-    <div
-      class="sheet"
-      appModalSurface
-      #modal="appModalSurface"
-      appSheet
-      [detents]="detents"
-      [(detent)]="sheetDetent"
-      [dismissible]="true"
-      (dismissRequested)="modal.requestClose()"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="attention-sheet-title"
-      (closeRequested)="sheetOpen.set(false)"
-    >
-      <button appSheetHandle [label]="handleLabel()"></button>
-      <header class="sheet-head">
-        <h2 id="attention-sheet-title">Needs your attention</h2>
-        <button type="button" class="close-btn" (click)="modal.requestClose()" aria-label="Close">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
-        </button>
-      </header>
-      <div class="sheet-body">
-        @for (group of groups(); track group.key) {
-          <section class="sheet-group" [attr.data-urgency]="group.key">
-            <h3 class="sheet-group-title">
-              @if (group.key === 'overdue' || group.key === 'thisWeek') {
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.8 2.9 19.5h18.2z"/><path d="M12 10v4"/><path d="M12 16.9v.2"/></svg>
-              }
-              {{ group.label }}
-            </h3>
-            <ul class="sheet-list">
-              @for (item of group.items; track item.id) {
+    @if (expanded()) {
+      @if (reading(); as progress) {
+        <p class="attention-note" role="status">
+          <span class="spinner" aria-hidden="true"></span>
+          Reading {{ progress.read }} of {{ progress.total }} documents…
+        </p>
+      } @else if (count() === 0) {
+        <p class="attention-note">Nothing needs your attention.</p>
+      }
+      @for (row of cardItems(); track row.item.id) {
+        <div class="attention-row">
+          <button type="button" class="attention-done-check" (click)="markDone(row.item)" title="Mark done" aria-label="Mark done">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>
+          </button>
+          <button type="button" class="attention-remind" (click)="remind(row.item)" title="Add reminder" aria-label="Add reminder">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M12 13v4M10 15h4"/></svg>
+          </button>
+          <button type="button" class="attention-hit" (click)="open(row.item)">
+            <span class="attention-text">{{ row.item.text }}</span>
+            @if (row.when) {
+              <span class="attention-when" [attr.data-urgency]="row.key">{{ row.when }}</span>
+            }
+            <svg class="attention-disclosure" width="8" height="13" viewBox="0 0 8 13" aria-hidden="true"><path d="M1.5 1.5 6.5 6.5 1.5 11.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      }
+    }
+  </section>
+}
+
+@if (sheetOpen()) {
+  <div
+    class="sheet"
+    appModalSurface
+    #modal="appModalSurface"
+    appSheet
+    [detents]="detents"
+    [(detent)]="sheetDetent"
+    [dismissible]="true"
+    (dismissRequested)="modal.requestClose()"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="attention-sheet-title"
+    (closeRequested)="sheetOpen.set(false)"
+  >
+    <button appSheetHandle [label]="handleLabel()"></button>
+    <header class="sheet-head">
+      <h2 id="attention-sheet-title">Needs your attention</h2>
+      <button type="button" class="close-btn" (click)="modal.requestClose()" aria-label="Close">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
+      </button>
+    </header>
+    <div class="sheet-body">
+      @for (group of groups(); track group.key) {
+        <section class="sheet-group" [attr.data-urgency]="group.key">
+          <h3 class="sheet-group-title">
+            @if (group.key === 'overdue' || group.key === 'thisWeek') {
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.8 2.9 19.5h18.2z"/><path d="M12 10v4"/><path d="M12 16.9v.2"/></svg>
+            }
+            {{ group.label }}
+          </h3>
+          <ul class="sheet-list">
+            @for (item of group.items; track item.id) {
+              <li>
+                <!-- Leading-action rows (issue #182): Mark done, Add reminder,
+                     then the Action Item content. -->
+                <button type="button" class="sheet-done-check" (click)="markDone(item)" title="Mark done" aria-label="Mark done">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>
+                </button>
+                <button type="button" class="sheet-remind" (click)="remind(item)" title="Add reminder" aria-label="Add reminder">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M12 13v4M10 15h4"/></svg>
+                </button>
+                <button type="button" class="sheet-row" (click)="open(item)">
+                  <span class="sheet-main">
+                    <span class="sheet-text">{{ item.text }}</span>
+                    @if (item.timingLabel) {
+                      <span class="sheet-chip">{{ item.timingLabel }}</span>
+                    }
+                    <span class="sheet-doc"><span lang="de">{{ item.documentTitle }}</span>@if (item.path) { · <span lang="de">{{ item.path }}</span>}@if (item.page) { · <span class="sheet-page">p. {{ item.page }}</span>}</span>
+                  </span>
+                </button>
+              </li>
+            }
+          </ul>
+        </section>
+      }
+      @if (done().length) {
+        <!-- The collapsed Done group (issue #144): muted rows, un-mark only. -->
+        <section class="sheet-group sheet-done">
+          <button
+            type="button"
+            class="sheet-group-title sheet-done-toggle"
+            [attr.aria-expanded]="doneOpen()"
+            (click)="doneOpen.update(toggle)"
+          >
+            <svg class="chevron" [class.is-open]="doneOpen()" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            Done ({{ done().length }})
+          </button>
+          @if (doneOpen()) {
+            <ul class="sheet-list sheet-done-list">
+              @for (item of done(); track item.id) {
                 <li>
-                  <button type="button" class="sheet-done-check" (click)="markDone(item)" title="Mark done" aria-label="Mark done">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>
+                  <button type="button" class="sheet-done-check" (click)="unmarkDone(item)" title="Mark not done" aria-label="Mark not done">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-4.9"/></svg>
                   </button>
-                  <button type="button" class="sheet-remind" (click)="remind(item)" title="Add reminder" aria-label="Add reminder">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M12 13v4M10 15h4"/></svg>
-                  </button>
-                  <button type="button" class="sheet-row" (click)="open(item)">
+                  <span class="sheet-row sheet-done-row">
                     <span class="sheet-main">
                       <span class="sheet-text">{{ item.text }}</span>
-                      @if (item.timingLabel) {
-                        <span class="sheet-chip">{{ item.timingLabel }}</span>
-                      }
-                      <span class="sheet-doc"><span lang="de">{{ item.documentTitle }}</span>@if (item.path) { · <span lang="de">{{ item.path }}</span>}</span>
+                      <span class="sheet-doc"><span lang="de">{{ item.documentTitle }}</span>@if (item.path) { · <span lang="de">{{ item.path }}</span>}@if (item.page) { · <span class="sheet-page">p. {{ item.page }}</span>}</span>
                     </span>
-                    @if (item.page) {
-                      <span class="sheet-page">p. {{ item.page }}</span>
-                    }
-                  </button>
+                  </span>
                 </li>
               }
             </ul>
-          </section>
-        }
-        @if (done().length) {
-          <!-- The collapsed Done group (issue #144): muted rows, un-mark only. -->
-          <section class="sheet-group sheet-done">
-            <button
-              type="button"
-              class="sheet-group-title sheet-done-toggle"
-              [attr.aria-expanded]="doneOpen()"
-              (click)="doneOpen.update(toggle)"
-            >
-              <svg class="chevron" [class.is-open]="doneOpen()" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-              Done ({{ done().length }})
-            </button>
-            @if (doneOpen()) {
-              <ul class="sheet-list sheet-done-list">
-                @for (item of done(); track item.id) {
-                  <li>
-                    <button type="button" class="sheet-done-check" (click)="unmarkDone(item)" title="Mark not done" aria-label="Mark not done">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-4.9"/></svg>
-                    </button>
-                    <span class="sheet-row sheet-done-row">
-                      <span class="sheet-main">
-                        <span class="sheet-text">{{ item.text }}</span>
-                        <span class="sheet-doc"><span lang="de">{{ item.documentTitle }}</span>@if (item.path) { · <span lang="de">{{ item.path }}</span>}</span>
-                      </span>
-                      @if (item.page) {
-                        <span class="sheet-page">p. {{ item.page }}</span>
-                      }
-                    </span>
-                  </li>
-                }
-              </ul>
-            }
-          </section>
-        }
-      </div>
+          }
+        </section>
+      }
     </div>
-  }
-</section>
+  </div>
+}
