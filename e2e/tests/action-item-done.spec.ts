@@ -140,32 +140,35 @@ const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // forward rather than being hidden prematurely.
 test('the Guest marks a monthly item’s oldest unfinished Occurrence done', async () => {
   await resetSeededRentState();
-  await page().goto('/folder/wohnung/doc/doc-mietvertrag');
-  const panel = guestPanel(page());
-  const attention = panel.locator('[data-section="attention"]');
-  const rentRow = attention.locator('li', { hasText: 'Rent is due by the third working day' });
-  await expect(rentRow).toBeVisible();
-  const chip = rentRow.locator('[data-timing-chip]');
-  await expect(chip).toHaveAttribute('data-urgency', 'overdue');
-  const beforeLabel = (await chip.textContent())!.trim();
+  try {
+    await page().goto('/folder/wohnung/doc/doc-mietvertrag');
+    const panel = guestPanel(page());
+    const attention = panel.locator('[data-section="attention"]');
+    const rentRow = attention.locator('li', { hasText: 'Rent is due by the third working day' });
+    await expect(rentRow).toBeVisible();
+    const chip = rentRow.locator('[data-timing-chip]');
+    await expect(chip).toHaveAttribute('data-urgency', 'overdue');
+    const beforeLabel = (await chip.textContent())!.trim();
 
-  await rentRow.getByRole('checkbox', { name: 'Mark done' }).click();
+    await rentRow.getByRole('checkbox', { name: 'Mark done' }).click();
 
-  // The write is sparse and targeted: exactly last month's Occurrence is Done.
-  const oldest = previousMonthlyOccurrenceIso(rentItem.timing.dayOfMonth!, new Date());
-  await expect
-    .poll(async () => {
-      const snapshot = await rentDocumentRef.get();
-      const state = snapshot.data()?.['actionItemStates']?.[rentItemId];
-      return Object.keys(state?.doneOccurrences ?? {});
-    })
-    .toEqual([oldest]);
+    // The write is sparse and targeted: exactly last month's Occurrence is Done.
+    const oldest = previousMonthlyOccurrenceIso(rentItem.timing.dayOfMonth!, new Date());
+    await expect
+      .poll(async () => {
+        const snapshot = await rentDocumentRef.get();
+        const state = snapshot.data()?.['actionItemStates']?.[rentItemId];
+        return Object.keys(state?.doneOccurrences ?? {});
+      })
+      .toEqual([oldest]);
 
-  // Later tracked Occurrences are still unfinished, so the aggregate row does
-  // not disappear; it is now driven by the next oldest Occurrence.
-  await expect(rentRow).toBeVisible();
-  await expect(chip).not.toHaveText(beforeLabel);
-  await resetSeededRentState();
+    // Later tracked Occurrences are still unfinished, so the aggregate row does
+    // not disappear; it is now driven by the next oldest Occurrence.
+    await expect(rentRow).toBeVisible();
+    await expect(chip).not.toHaveText(beforeLabel);
+  } finally {
+    await resetSeededRentState();
+  }
 });
 
 // Automatic return (issue #188): this local fixture's only tracked Occurrence
@@ -231,23 +234,30 @@ test('a Done monthly item returns automatically in the next cycle', async () => 
   });
   await batch.commit();
 
-  await page().clock.install({ time: new Date() });
-  await page().goto(`/folder/root/doc/${documentId}`);
-  const panel = guestPanel(page());
-  const attention = panel.locator('[data-section="attention"]');
-  const row = attention.locator('li', { hasText: 'Pay the test utility charge' });
-  await expect(row).toBeVisible();
+  try {
+    await page().clock.install({ time: new Date() });
+    await page().goto(`/folder/root/doc/${documentId}`);
+    const panel = guestPanel(page());
+    const attention = panel.locator('[data-section="attention"]');
+    const row = attention.locator('li', { hasText: 'Pay the test utility charge' });
+    await expect(row).toBeVisible();
 
-  await row.getByRole('checkbox', { name: 'Mark done' }).click();
-  await expect(attention.locator('li', { hasText: 'Pay the test utility charge' })).toHaveCount(0);
-  await expect(attention.getByRole('button', { name: 'Done (1)' })).toBeVisible();
+    await row.getByRole('checkbox', { name: 'Mark done' }).click();
+    await expect(attention.locator('li', { hasText: 'Pay the test utility charge' })).toHaveCount(0);
+    await expect(attention.getByRole('button', { name: 'Done (1)' })).toBeVisible();
 
-  const afterOccurrence = new Date();
-  afterOccurrence.setDate(afterOccurrence.getDate() + 2);
-  await page().clock.setFixedTime(afterOccurrence);
-  await page().goto('/folder/root');
-  await page().goto(`/folder/root/doc/${documentId}`);
+    const afterOccurrence = new Date();
+    afterOccurrence.setDate(afterOccurrence.getDate() + 2);
+    await page().clock.setFixedTime(afterOccurrence);
+    await page().goto('/folder/root');
+    await page().goto(`/folder/root/doc/${documentId}`);
 
-  await expect(attention.locator('li', { hasText: 'Pay the test utility charge' })).toHaveCount(1);
-  await expect(attention.getByRole('button', { name: /Done \(/ })).toHaveCount(0);
+    await expect(attention.locator('li', { hasText: 'Pay the test utility charge' })).toHaveCount(1);
+    await expect(attention.getByRole('button', { name: /Done \(/ })).toHaveCount(0);
+  } finally {
+    const cleanup = db.batch();
+    cleanup.delete(extractionRef);
+    cleanup.delete(documentRef);
+    await cleanup.commit();
+  }
 });
