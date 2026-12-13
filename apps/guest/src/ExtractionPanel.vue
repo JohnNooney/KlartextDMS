@@ -10,6 +10,7 @@ import type {
 } from '@klartext/bus-contract';
 import { documentTypeLabel, isOutdatedExtraction, projectActionItem } from '@klartext/bus-contract';
 import TakeawaySection from './TakeawaySection.vue';
+import { localIsoDate } from './occurrence-presentation';
 
 // The insights panel as one continuous scroll (issue #75, layout settled by
 // the reader-insights prototype's variant C2): the document-type label is
@@ -46,8 +47,8 @@ const emit = defineEmits<{
   expandPanel: [];
   /** An Action Item's "Add reminder" was tapped (issue #122). */
   createReminder: [actionItemId: string];
-  /** An Action Item's "Mark done" check was toggled (issue #144). */
-  doneToggled: [item: IdentifiedActionItem, done: boolean];
+  /** An Action Item's Done state was toggled, optionally targeting one Occurrence (issues #144/#190). */
+  doneToggled: [item: IdentifiedActionItem, done: boolean, occurrenceDueDate?: string];
 }>();
 const menuOpen = ref(false);
 const menuTrigger = ref<HTMLButtonElement>();
@@ -67,6 +68,9 @@ const analyzedAt = computed(() =>
   new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium' }).format(
     new Date(props.extraction.createdAt.seconds * 1000),
   ),
+);
+const extractionDateIso = computed(() =>
+  localIsoDate(new Date(props.extraction.createdAt.seconds * 1000)),
 );
 
 const isComplete = computed(() => props.extraction.extractionStatus === 'COMPLETE');
@@ -273,6 +277,14 @@ function toggleActionItemDone(index: number): void {
     );
   }
 }
+
+// Expanded Occurrence detail sends the Occurrence's own date (issue #190):
+// Mark done is offered only on the oldest unfinished Occurrence, while every
+// visible Done Occurrence carries its own Undo.
+function setOccurrenceDone(index: number, occurrenceDueDate: string, done: boolean): void {
+  const item = props.extraction.actionItems[index];
+  if (item) emit('doneToggled', item, done, occurrenceDueDate);
+}
 // The first PANEL_PRESENTATION often lands after mount — refresh the spy once
 // the rail (and its sections' final positions) has rendered.
 watch(
@@ -478,12 +490,14 @@ function reanalyze(): void {
           :rows="pendingTakeaways"
           :done-rows="doneTakeaways"
           :all-done="pendingTakeaways.length === 0"
+          :extraction-date-iso="extractionDateIso"
           remindable
           checkable
           :selected-index="selectedTakeaway"
           @select="toggleTakeaway"
           @remind="remindActionItem"
           @toggle-done="toggleActionItemDone"
+          @set-occurrence-done="setOccurrenceDone"
         />
         <TakeawaySection
           v-if="normalTakeaways.length"

@@ -32,12 +32,15 @@ const props = defineProps<{
   checkable?: boolean;
   /** Every Action Item is Done — the section shows the empty message. */
   allDone?: boolean;
+  /** The displayed Extraction's local calendar date, for Occurrence history explanation. */
+  extractionDateIso?: string;
   selectedIndex: number | null;
 }>();
 const emit = defineEmits<{
   select: [index: number];
   remind: [index: number];
   toggleDone: [index: number];
+  setOccurrenceDone: [index: number, occurrenceDueDate: string, done: boolean];
 }>();
 
 const doneOpen = ref(false);
@@ -59,6 +62,7 @@ const hasDone = () => (props.doneRows?.length ?? 0) > 0;
         :key="row.index"
         :takeaway="row.takeaway"
         :action-item-state="row.state"
+        :extraction-date-iso="extractionDateIso"
         :remindable="remindable"
         :checkable="checkable"
         :selected="selectedIndex === row.index"
@@ -66,6 +70,8 @@ const hasDone = () => (props.doneRows?.length ?? 0) > 0;
         @select="emit('select', row.index)"
         @remind="emit('remind', row.index)"
         @toggle-done="emit('toggleDone', row.index)"
+        @occurrence-done="emit('setOccurrenceDone', row.index, $event, true)"
+        @occurrence-undone="emit('setOccurrenceDone', row.index, $event, false)"
       />
     </ul>
     <template v-if="hasDone()">
@@ -99,11 +105,14 @@ const hasDone = () => (props.doneRows?.length ?? 0) > 0;
           :key="row.index"
           :takeaway="row.takeaway"
           :action-item-state="row.state"
+          :extraction-date-iso="extractionDateIso"
           :checkable="true"
           :done="true"
           :divider="i > 0"
           @select="emit('select', row.index)"
           @toggle-done="emit('toggleDone', row.index)"
+          @occurrence-done="emit('setOccurrenceDone', row.index, $event, true)"
+          @occurrence-undone="emit('setOccurrenceDone', row.index, $event, false)"
         />
       </ul>
     </template>

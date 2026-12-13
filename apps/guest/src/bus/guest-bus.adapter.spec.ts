@@ -245,6 +245,27 @@ describe('GuestBus adapter — Done marks (issue #144)', () => {
     );
   });
 
+  it('carries a targeted Occurrence date to the Host', () => {
+    const { source, sink, adapter } = setup();
+    source.emit({ data: INIT_SESSION, origin: PEER_ORIGIN, source: sink });
+
+    adapter.setActionItemDone('ai_3f9c2e7b1d4a58', false, '2026-09-25');
+
+    expect(sink.postMessage).toHaveBeenCalledWith(
+      {
+        v: 1,
+        type: 'GUEST_SET_ACTION_ITEM_DONE',
+        sessionId: 'sess_1',
+        payload: {
+          actionItemId: 'ai_3f9c2e7b1d4a58',
+          done: false,
+          occurrenceDueDate: '2026-09-25',
+        },
+      },
+      PEER_ORIGIN,
+    );
+  });
+
   it('sends nothing before a Session exists', () => {
     const { sink, adapter } = setup();
     adapter.setActionItemDone('ai_3f9c2e7b1d4a58', true);
