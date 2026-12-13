@@ -1172,7 +1172,8 @@ describe('Library', () => {
       const css = [...document.styleSheets]
         .flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText))
         .join('\n');
-      expect(css).toMatch(/@media[^{]*\(min-width:\s*769px\)[\s\S]*\.library-title[\s\S]*visibility:\s*hidden/);
+      expect(css).toMatch(/@media[^{]*\(min-width:\s*769px\)[\s\S]*\.library-title[\s\S]*display:\s*none/);
+      expect(css).toMatch(/\.search(?:\[[^\]]+\])?\s*\{[^}]*flex:\s*1\s+1\s+0%/);
     });
   });
 

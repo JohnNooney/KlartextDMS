@@ -107,17 +107,11 @@
 
 @media (min-width: 769px) {
   // Issue #193: the sidebar tree already names the browsed Folder, so the
-  // toolbar title is redundant on desktop. `visibility` keeps its flex share:
-  // the search field therefore stays dead-centre in the toolbar. Phones keep
-  // the title — their sidebar is hidden.
+  // toolbar title is redundant on desktop. Removing it from the layout lets
+  // the search field fill the free space before the trailing actions. Phones
+  // keep the title — their sidebar is hidden.
   .library-title {
-    flex: 1 1 0;
-    visibility: hidden;
-  }
-
-  .toolbar-actions {
-    flex: 1 1 0;
-    justify-content: flex-end;
+    display: none;
   }
 }
 
