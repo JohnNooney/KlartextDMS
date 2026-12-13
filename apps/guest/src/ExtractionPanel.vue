@@ -8,7 +8,7 @@ import type {
   IdentifiedActionItem,
   PanelPresentation,
 } from '@klartext/bus-contract';
-import { documentTypeLabel, isDone, isOutdatedExtraction } from '@klartext/bus-contract';
+import { documentTypeLabel, isOutdatedExtraction, projectActionItem } from '@klartext/bus-contract';
 import TakeawaySection from './TakeawaySection.vue';
 
 // The insights panel as one continuous scroll (issue #75, layout settled by
@@ -74,20 +74,24 @@ const isComplete = computed(() => props.extraction.extractionStatus === 'COMPLET
 // `index` is a row's place in the Extraction (Action Items first, then Key
 // Takeaways) — selection is single across both sections.
 const criticalTakeaways = computed(() =>
-  props.extraction.actionItems.map((takeaway, index) => ({ takeaway, index })),
+  props.extraction.actionItems.map((takeaway, index) => ({
+    takeaway,
+    index,
+    state: props.actionItemStates[takeaway.id],
+  })),
 );
 
-// Issue #144: the shared isDone splits Action Items — pending rows keep
-// their Urgency chip and Reminder button; Done rows collect in the
-// collapsed "Done (n)" group at the bottom of the section.
+// Issue #144/#188: the shared projection splits Action Items — pending rows
+// keep their Urgency chip and Reminder button; aggregate-Done rows collect
+// in the collapsed "Done (n)" group at the bottom of the section.
 const pendingTakeaways = computed(() =>
   criticalTakeaways.value.filter(
-    ({ takeaway }) => !isDone(takeaway, props.actionItemStates[takeaway.id], new Date()),
+    ({ takeaway, state }) => !projectActionItem(takeaway, state, new Date()).done,
   ),
 );
 const doneTakeaways = computed(() =>
-  criticalTakeaways.value.filter(({ takeaway }) =>
-    isDone(takeaway, props.actionItemStates[takeaway.id], new Date()),
+  criticalTakeaways.value.filter(
+    ({ takeaway, state }) => projectActionItem(takeaway, state, new Date()).done,
   ),
 );
 const normalTakeaways = computed(() =>
@@ -262,7 +266,11 @@ function remindActionItem(index: number): void {
 function toggleActionItemDone(index: number): void {
   const item = props.extraction.actionItems[index];
   if (item) {
-    emit('doneToggled', item, !isDone(item, props.actionItemStates[item.id], new Date()));
+    emit(
+      'doneToggled',
+      item,
+      !projectActionItem(item, props.actionItemStates[item.id], new Date()).done,
+    );
   }
 }
 // The first PANEL_PRESENTATION often lands after mount — refresh the spy once

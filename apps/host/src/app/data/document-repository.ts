@@ -8,6 +8,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -17,12 +18,13 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  FieldPath,
   type CollectionReference,
   type DocumentReference,
   type Firestore,
 } from 'firebase/firestore';
 import { deleteObject, getBytes, ref, uploadBytesResumable, type FirebaseStorage } from 'firebase/storage';
-import type { ActionItemStates } from '@klartext/bus-contract';
+import type { ActionItemStates, DoneOccurrenceState } from '@klartext/bus-contract';
 import {
   MAX_DOCUMENT_BYTES,
   type DocumentRecord,
@@ -86,6 +88,17 @@ export interface DocumentRepository {
    * keys. The Document update rule already covers the field.
    */
   setActionItemStates(documentId: string, states: ActionItemStates): Promise<void>;
+  /**
+   * Writes exactly one monthly Occurrence entry (ADR 0013): `value` marks it
+   * Done, `null` removes that sparse entry. Other Done history and aggregate
+   * state stay untouched.
+   */
+  setActionItemDoneOccurrence(
+    documentId: string,
+    actionItemId: string,
+    occurrenceDueDate: string,
+    value: DoneOccurrenceState | null,
+  ): Promise<void>;
   /** Starts the abortable Storage upload of the Document's bytes. */
   uploadBytes(
     documentId: string,
@@ -167,6 +180,22 @@ export class FirestoreDocumentRepository implements DocumentRepository {
       actionItemStates: states,
       updatedAt: serverTimestamp(),
     });
+  }
+
+  /** Writes/removes one sparse monthly Done Occurrence without replacing the aggregate state. */
+  async setActionItemDoneOccurrence(
+    documentId: string,
+    actionItemId: string,
+    occurrenceDueDate: string,
+    value: DoneOccurrenceState | null,
+  ): Promise<void> {
+    await updateDoc(
+      this.metadataRef(documentId),
+      new FieldPath('actionItemStates', actionItemId, 'doneOccurrences', occurrenceDueDate),
+      value === null ? deleteField() : value,
+      'updatedAt',
+      serverTimestamp(),
+    );
   }
 
   async rename(documentId: string, title: string): Promise<void> {

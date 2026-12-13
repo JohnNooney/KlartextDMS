@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { actionUrgency, type ActionTiming, type KeyTakeaway, type Urgency } from '@klartext/bus-contract';
+import {
+  projectActionItem,
+  type ActionItemDoneState,
+  type ActionTiming,
+  type KeyTakeaway,
+  type Urgency,
+} from '@klartext/bus-contract';
 
 // One row in the panel's grouped Key Takeaway lists (issue #75, prototype
 // variant C2): the plain-English text and a trailing page label. Selecting
@@ -13,6 +19,8 @@ const props = defineProps<{
   remindable?: boolean;
   /** Offers the Action Item's "Mark done" check (issue #144). */
   checkable?: boolean;
+  /** The Action Item's persisted state — monthly Urgency is state-aware (ADR 0013). */
+  actionItemState?: ActionItemDoneState;
   /** A Done row (issue #144): checked, muted, no chip or reminder. */
   done?: boolean;
   selected?: boolean;
@@ -33,7 +41,7 @@ const CHIP_TINTS: Record<Urgency, string> = {
 const timingChip = computed(() => {
   const timing = props.takeaway.timing;
   if (!timing || props.done) return null;
-  const { urgency, label } = actionUrgency(timing, new Date());
+  const { urgency, label } = projectActionItem({ timing }, props.actionItemState, new Date());
   return label === null ? null : { urgency, label, tint: CHIP_TINTS[urgency] };
 });
 </script>

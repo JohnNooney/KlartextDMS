@@ -93,21 +93,22 @@ const DOCUMENTS = [
     originalFilename: 'mietvertrag-2024.pdf',
     folderId: 'wohnung',
     hasExtraction: true,
-    // Issue #144: the recurring rent item carries a Done mark whose
-    // doneThrough is the *previous* occurrence — seeded already returned,
-    // so e2e sees the recurrence roll back into "Needs your attention".
+    // Issue #188: canonical sparse monthly state. Tracking starts at last
+    // month's rent Occurrence with no Done entry, so the item is genuinely
+    // Overdue on every run; e2e can prove Mark done targets that oldest
+    // unfinished Occurrence.
     actionItemStates: () => {
       const item = extractionFixtures['doc-mietvertrag'].actionItems.find(
         (i) => i.timing.kind === 'RECURRING',
       );
-      // Previous occurrence: this month's day if already past, else last
-      // month's. Correct for the seeded day (3 ≤ 28); the contract's
-      // nextOccurrence handles short months differently.
-      const previous = new Date();
-      previous.setDate(item.timing.dayOfMonth);
-      if (previous > new Date()) previous.setMonth(previous.getMonth() - 1);
-      const iso = `${previous.getFullYear()}-${String(previous.getMonth() + 1).padStart(2, '0')}-${String(previous.getDate()).padStart(2, '0')}`;
-      return { [actionItemId(item)]: { doneAt: new Date().toISOString(), doneThrough: iso } };
+      const iso = previousMonthlyOccurrenceIso(item.timing.dayOfMonth, new Date());
+      return {
+        [actionItemId(item)]: {
+          trackingFrom: iso,
+          scheduleFingerprint: `RECURRING:MONTHLY:dayOfMonth=${item.timing.dayOfMonth}`,
+          doneOccurrences: {},
+        },
+      };
     },
   },
   {
@@ -170,6 +171,17 @@ const DOCUMENTS = [
     },
   },
 ];
+
+// Last month's clamped monthly Occurrence (`YYYY-MM-DD`) — every month has
+// one, including a day-of-month beyond that month's length.
+function previousMonthlyOccurrenceIso(dayOfMonth, now) {
+  const monthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const year = monthStart.getFullYear();
+  const month = monthStart.getMonth() + 1;
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const day = Math.min(dayOfMonth, daysInMonth);
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
 
 // The Action Item id is a content hash computed in @klartext/bus-contract
 // (`actionItemId`) — this mirrors it so the seeded Done mark keys match the

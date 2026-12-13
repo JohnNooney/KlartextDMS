@@ -304,4 +304,44 @@ describe('buildAttentionOverview', () => {
     expect(build(covered, extractions)).toEqual([]);
     expect(buildDone(covered, extractions).map((i) => i.text)).toEqual(['rent']);
   });
+
+  it('reads canonical monthly state through the shared projection — a newer Done Occurrence never hides an older miss', () => {
+    const rent = {
+      kind: 'RECURRING',
+      cadence: 'MONTHLY',
+      dayOfMonth: 25,
+      scheduleLabel: 'Monthly by the 25th',
+    } as const;
+    const extractions = [extraction('d1', [{ text: 'rent', timing: rent }])];
+    const state = (doneOccurrences: Record<string, { doneAt: string }>) => ({
+      trackingFrom: '2026-09-01',
+      scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+      doneOccurrences,
+    });
+
+    const missed = [
+      doc('d1', null, {
+        actionItemStates: {
+          'd1-0': state({ '2026-10-25': { doneAt: '2026-10-20T08:00:00.000Z' } }),
+        },
+      }),
+    ];
+    expect(build(missed, extractions).map((g) => [g.key, g.items.map((i) => i.text)])).toEqual([
+      ['overdue', ['rent']],
+    ]);
+    expect(buildDone(missed, extractions)).toEqual([]);
+
+    const allDone = [
+      doc('d1', null, {
+        actionItemStates: {
+          'd1-0': state({
+            '2026-09-25': { doneAt: '2026-09-25T08:00:00.000Z' },
+            '2026-10-25': { doneAt: '2026-10-20T08:00:00.000Z' },
+          }),
+        },
+      }),
+    ];
+    expect(build(allDone, extractions)).toEqual([]);
+    expect(buildDone(allDone, extractions).map((i) => i.text)).toEqual(['rent']);
+  });
 });

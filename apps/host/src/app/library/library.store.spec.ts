@@ -125,6 +125,8 @@ class FakeDocumentRepository implements DocumentRepository {
     this.emit();
   }
 
+  async setActionItemDoneOccurrence(): Promise<void> {}
+
   async getBytes(): Promise<ArrayBuffer> {
     return new Uint8Array([0x25, 0x50, 0x44, 0x46]).buffer;
   }

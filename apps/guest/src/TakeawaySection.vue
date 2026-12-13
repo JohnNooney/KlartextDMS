@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import type { ActionTiming, KeyTakeaway } from '@klartext/bus-contract';
+import type { ActionItemDoneState, ActionTiming, KeyTakeaway } from '@klartext/bus-contract';
 import KeyTakeawayRow from './KeyTakeawayRow.vue';
 
 // One HIG inset grouped list of Key Takeaway rows (issue #75): "Needs your
@@ -15,9 +15,17 @@ import KeyTakeawayRow from './KeyTakeawayRow.vue';
 const props = defineProps<{
   title: string;
   section: string;
-  rows: { takeaway: KeyTakeaway & { timing?: ActionTiming }; index: number }[];
+  rows: {
+    takeaway: KeyTakeaway & { timing?: ActionTiming };
+    index: number;
+    state?: ActionItemDoneState;
+  }[];
   /** The collapsed Done group — Action Items only (issue #144). */
-  doneRows?: { takeaway: KeyTakeaway & { timing?: ActionTiming }; index: number }[];
+  doneRows?: {
+    takeaway: KeyTakeaway & { timing?: ActionTiming };
+    index: number;
+    state?: ActionItemDoneState;
+  }[];
   /** Shows each row's "Add reminder" button — Action Items only (issue #122). */
   remindable?: boolean;
   /** Shows each row's "Mark done" check — Action Items only (issue #144). */
@@ -50,6 +58,7 @@ const hasDone = () => (props.doneRows?.length ?? 0) > 0;
         v-for="(row, i) in rows"
         :key="row.index"
         :takeaway="row.takeaway"
+        :action-item-state="row.state"
         :remindable="remindable"
         :checkable="checkable"
         :selected="selectedIndex === row.index"
@@ -89,6 +98,7 @@ const hasDone = () => (props.doneRows?.length ?? 0) > 0;
           v-for="(row, i) in doneRows"
           :key="row.index"
           :takeaway="row.takeaway"
+          :action-item-state="row.state"
           :checkable="true"
           :done="true"
           :divider="i > 0"

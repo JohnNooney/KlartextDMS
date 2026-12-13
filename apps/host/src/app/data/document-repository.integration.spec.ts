@@ -182,6 +182,52 @@ describe('FirestoreDocumentRepository (emulator)', () => {
     ).toEqual({ ai_2: { doneAt: '2026-10-21T09:00:00.000Z', doneThrough: '2026-11-03' } });
   });
 
+  it('writes and removes exactly one monthly Done Occurrence entry (issue #188)', async () => {
+    const record = await create({
+      title: 'Mietvertrag',
+      originalFilename: 'mietvertrag.pdf',
+      sizeBytes: 4,
+      folderId: null,
+    });
+    await repo.setActionItemStates(record.id, {
+      ai_rent: {
+        trackingFrom: '2026-09-01',
+        scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+        doneOccurrences: {
+          '2026-09-25': { doneAt: '2026-09-25T08:00:00.000Z' },
+        },
+      },
+      ai_other: { doneAt: '2026-10-20T08:00:00.000Z' },
+    });
+
+    await repo.setActionItemDoneOccurrence(record.id, 'ai_rent', '2026-10-25', {
+      doneAt: '2026-10-20T09:00:00.000Z',
+    });
+    expect((await repo.list()).find((d) => d.id === record.id)?.actionItemStates).toEqual({
+      ai_rent: {
+        trackingFrom: '2026-09-01',
+        scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+        doneOccurrences: {
+          '2026-09-25': { doneAt: '2026-09-25T08:00:00.000Z' },
+          '2026-10-25': { doneAt: '2026-10-20T09:00:00.000Z' },
+        },
+      },
+      ai_other: { doneAt: '2026-10-20T08:00:00.000Z' },
+    });
+
+    await repo.setActionItemDoneOccurrence(record.id, 'ai_rent', '2026-10-25', null);
+    expect((await repo.list()).find((d) => d.id === record.id)?.actionItemStates).toEqual({
+      ai_rent: {
+        trackingFrom: '2026-09-01',
+        scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+        doneOccurrences: {
+          '2026-09-25': { doneAt: '2026-09-25T08:00:00.000Z' },
+        },
+      },
+      ai_other: { doneAt: '2026-10-20T08:00:00.000Z' },
+    });
+  });
+
   it('watch emits the live library on every metadata change until unsubscribed', async () => {
     const emissions: DocumentRecord[][] = [];
     const unwatch = repo.watch((documents) => emissions.push(documents));

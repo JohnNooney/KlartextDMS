@@ -124,6 +124,26 @@ export class FakeDocumentRepository implements DocumentRepository {
     this.emit();
   }
 
+  async setActionItemDoneOccurrence(
+    documentId: string,
+    actionItemId: string,
+    occurrenceDueDate: string,
+    value: { doneAt: string } | null,
+  ): Promise<void> {
+    this.calls.push(`action-item-occurrence:${documentId}:${actionItemId}:${occurrenceDueDate}`);
+    const record = this.records.get(documentId);
+    if (!record) throw notFound();
+    const states = { ...(record.actionItemStates ?? {}) };
+    const current = states[actionItemId];
+    if (!current || !('trackingFrom' in current)) throw notFound();
+    const doneOccurrences = { ...current.doneOccurrences };
+    if (value === null) delete doneOccurrences[occurrenceDueDate];
+    else doneOccurrences[occurrenceDueDate] = value;
+    states[actionItemId] = { ...current, doneOccurrences };
+    this.records.set(documentId, { ...record, actionItemStates: states });
+    this.emit();
+  }
+
   async rename(): Promise<void> {}
   async setFolder(): Promise<void> {}
   async delete(): Promise<void> {}

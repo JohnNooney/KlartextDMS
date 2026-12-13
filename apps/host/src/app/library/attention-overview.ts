@@ -1,6 +1,5 @@
 import {
-  actionUrgency,
-  isDone,
+  projectActionItem,
   URGENCY_LABELS,
   type ExtractionRecord,
   type Urgency,
@@ -69,7 +68,8 @@ export function buildAttentionOverview(input: AttentionOverviewInput): Attention
     const extraction = extractions.get(doc.id);
     if (!extraction) continue;
     for (const action of extraction.actionItems) {
-      const { urgency, label: timingLabel, dueDate } = actionUrgency(action.timing, today);
+      const projection = projectActionItem(action, doc.actionItemStates?.[action.id], today);
+      const { urgency, label: timingLabel, dueDate } = projection;
       const item: AttentionItem = {
         id: action.id,
         text: action.text,
@@ -80,9 +80,9 @@ export function buildAttentionOverview(input: AttentionOverviewInput): Attention
         sourceQuote: action.sourceQuote,
         timingLabel,
       };
-      // The Done mark rides on the DocumentRecord (ADR 0013) — isDone is
-      // the single definition, shared with the Guest's list.
-      if (isDone(action, doc.actionItemStates?.[action.id], today)) {
+      // The shared projection is the single aggregate read (ADR 0013),
+      // shared with the Guest's list.
+      if (projection.done) {
         done.push(item);
       } else {
         entries.push({ key: urgency, due: dueDate, item });

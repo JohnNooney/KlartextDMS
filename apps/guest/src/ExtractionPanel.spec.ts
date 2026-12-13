@@ -938,4 +938,41 @@ describe('ExtractionPanel Done marks (issue #144)', () => {
     expect(section.text()).toContain('rent');
     expect(section.text()).not.toContain('Done (');
   });
+
+  it('reads canonical monthly state through the shared projection — a newer Done Occurrence never hides an older miss', () => {
+    const recurring = [
+      actionItem({
+        text: 'rent',
+        timing: {
+          kind: 'RECURRING',
+          cadence: 'MONTHLY',
+          dayOfMonth: 25,
+          scheduleLabel: 'Monthly by the 25th',
+        },
+      }),
+    ];
+    const wrapper = mount(ExtractionPanel, {
+      props: {
+        extraction: record({
+          extractionStatus: 'COMPLETE',
+          actionItems: recurring,
+          keyTakeaways: [],
+        }),
+        actionItemStates: {
+          [recurring[0]!.id]: {
+            trackingFrom: '2026-09-01',
+            scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+            doneOccurrences: {
+              '2026-10-25': { doneAt: '2026-10-20T08:00:00.000Z' },
+            },
+          },
+        },
+      },
+    });
+
+    const row = wrapper.find('[data-section="attention"] li');
+    expect(row.text()).toContain('rent');
+    expect(row.find('[data-timing-chip]').attributes('data-urgency')).toBe('overdue');
+    expect(wrapper.find('[data-section="attention"]').text()).not.toContain('Done (');
+  });
 });
