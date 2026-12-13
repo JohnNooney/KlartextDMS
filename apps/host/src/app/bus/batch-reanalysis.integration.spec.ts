@@ -94,8 +94,8 @@ describe('BatchReanalysis (emulator)', () => {
     createdFolders.length = 0;
   });
 
-  /** A ready Document in `folderId` whose stored Extraction is `schemaVersion: 1`. */
-  async function seedOutdated(folderId: string, title: string): Promise<string> {
+  /** A Document in `folderId` whose stored Extraction is `schemaVersion: 1`. */
+  async function seedOutdated(folderId: string, title: string, ready = true): Promise<string> {
     const record = await documents.create({
       title,
       originalFilename: `${title}.pdf`,
@@ -103,7 +103,7 @@ describe('BatchReanalysis (emulator)', () => {
       folderId,
     });
     createdDocs.push(record.id);
-    await documents.setStatus(record.id, 'ready');
+    if (ready) await documents.setStatus(record.id, 'ready');
     const legacy: Omit<LegacyExtractionRecordV1, 'createdAt'> = {
       ...legacyV1ExtractionFixtures['doc-versicherungsschein']!,
       documentId: record.id,
@@ -152,6 +152,7 @@ describe('BatchReanalysis (emulator)', () => {
       probe: TestBed.inject(HostBusEvents),
     });
     TestBed.inject(HostBus).attach(adapter);
+    const runOrder: string[] = [];
     const guest = createLoopbackGuestAdapter({
       ...pair.guest,
       peerOrigin: hostOrigin,
@@ -161,16 +162,23 @@ describe('BatchReanalysis (emulator)', () => {
         actionItemStatesApplied: () => {},
       },
       // Mirrors the fake AI provider: a fixture per seeded id, else the golden one.
-      runJob: async ({ document }) => ({
-        ...(seededExtractionFixtures[document.documentId] ??
-          goldenFixtureMessages.AI_PROCESSING_SUCCESS.payload.extraction),
-        documentId: document.documentId,
-      }),
+      runJob: async ({ document }) => {
+        runOrder.push(document.documentId);
+        return {
+          ...(seededExtractionFixtures[document.documentId] ??
+            goldenFixtureMessages.AI_PROCESSING_SUCCESS.payload.extraction),
+          documentId: document.documentId,
+        };
+      },
     });
     guestDispose = () => guest.dispose();
     TestBed.inject(ExtractionFlow);
     guest.mount();
-    return { batch: TestBed.inject(BatchReanalysis), toasts: TestBed.inject(ToastService) };
+    return {
+      batch: TestBed.inject(BatchReanalysis),
+      toasts: TestBed.inject(ToastService),
+      runOrder,
+    };
   }
 
   it('upgrades every Outdated Extraction in the Folder to the current schema', async () => {
@@ -193,5 +201,29 @@ describe('BatchReanalysis (emulator)', () => {
     expect(CURRENT_EXTRACTION_SCHEMA_VERSION).toBe(2);
     expect(toasts.toasts().map((t) => t.title)).toContain('Re-analyzed 2 documents');
     await until(() => candidates()?.outdated.length === 0);
+  });
+
+  it('startSelected queues the eligible explicit subset as ordinary batch Extraction Jobs', async () => {
+    const folder = await folders.create({ name: 'Selected batch', parentId: null });
+    createdFolders.push(folder.id);
+    const first = await seedOutdated(folder.id, 'First pick');
+    const second = await seedOutdated(folder.id, 'Second pick');
+    // A stored Outdated Extraction is not enough: a non-ready member fails the
+    // shared eligibility rules and must not ride the batch.
+    const nonReady = await seedOutdated(folder.id, 'Not ready', false);
+    const { batch, toasts, runOrder } = start();
+    await until(
+      () => batch.selectionEligibility([second, nonReady, first])?.eligible.length === 2,
+    );
+
+    expect(batch.startSelected([second, nonReady, first, second])).toBe(true);
+    await until(() => !batch.progress().running);
+
+    expect(runOrder).toEqual([second, first]);
+    for (const id of [first, second]) {
+      expect((await extractions.get(id))?.schemaVersion).toBe(CURRENT_EXTRACTION_SCHEMA_VERSION);
+    }
+    expect((await extractions.get(nonReady))?.schemaVersion).toBe(1);
+    expect(toasts.toasts().map((t) => t.title)).toContain('Re-analyzed 2 documents');
   });
 });

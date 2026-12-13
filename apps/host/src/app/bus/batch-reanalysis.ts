@@ -9,9 +9,10 @@ import {
   type Signal,
 } from '@angular/core';
 import { isOutdatedExtraction } from '@klartext/bus-contract';
+import type { ExtractionRecord } from '@klartext/bus-contract';
 import type { DocumentRecord } from '../data/document';
 import { folderSubtree } from '../data/folder-tree';
-import { LibraryStore } from '../library/library.store';
+import { LibraryStore, type ExtractionJobState } from '../library/library.store';
 import { ToastService, type ToastAction } from '../toasts/toast.service';
 import { ExtractionFlow, type BatchObserver } from './extraction-flow';
 
@@ -20,6 +21,16 @@ export type BatchCriterion = 'outdated' | 'failed' | 'all';
 
 /** Each criterion's matching Documents over one scope. */
 export type BatchCandidates = Record<BatchCriterion, DocumentRecord[]>;
+
+/**
+ * An explicit Library selection split by Batch re-analysis eligibility:
+ * `eligible` members can start; `excluded` members are still library Documents
+ * but fail the shared rules. Both preserve the caller's order.
+ */
+export interface BatchSelectionEligibility {
+  eligible: DocumentRecord[];
+  excluded: DocumentRecord[];
+}
 
 /** The running batch's progress: `done` members settled of `total`. */
 export interface BatchProgress {
@@ -37,18 +48,27 @@ interface BatchState {
   readonly failureStreak: number;
 }
 
+/** One consistent snapshot of the signals eligibility reads. */
+interface EligibilityRead {
+  readonly documents: readonly DocumentRecord[];
+  readonly documentsById: ReadonlyMap<string, DocumentRecord>;
+  readonly jobs: ReadonlyMap<string, ExtractionJobState>;
+  readonly extractions: ReadonlyMap<string, ExtractionRecord>;
+}
+
 const IDLE: BatchProgress = { running: false, done: 0, total: 0 };
 
 /** A batch stops after this many failures in a row (ADR 0015). */
 const MAX_FAILURE_STREAK = 3;
 
 /**
- * Batch re-analysis (issue #158, ADR 0015): the user-initiated re-run of many
- * Documents' Extraction Jobs over a Folder scope. Never started by the Host.
- * Members are ordinary Extraction Jobs through `ExtractionFlow`'s retry path,
- * queued at `batch` priority behind upload and retry work. One batch at a
- * time; nothing is persisted — a reload ends the batch, and the criteria
- * (per-Document state) pick up the remainder on the next run.
+ * Batch re-analysis (issues #158/#192, ADR 0015): the user-initiated re-run
+ * of many Documents' Extraction Jobs, with membership chosen by recursive
+ * Folder-scope criteria or an explicit Library selection. Never started by
+ * the Host. Members are ordinary Extraction Jobs through `ExtractionFlow`'s
+ * retry path, queued at `batch` priority behind upload and retry work. One
+ * batch at a time; nothing is persisted — a reload ends the batch, and the
+ * criteria or a fresh selection pick up the remainder on the next run.
  */
 @Injectable()
 export class BatchReanalysis implements BatchObserver {
@@ -101,19 +121,16 @@ export class BatchReanalysis implements BatchObserver {
    */
   candidates(scope: string | null): Signal<BatchCandidates | null> {
     return computed(() => {
-      if (!this.store.extractionsLoaded()) return null;
-      const documents = this.store.documents() ?? [];
+      const read = this.eligibilityRead();
+      if (read === null) return null;
       const inScope =
         scope === null
-          ? documents
-          : folderSubtree(this.store.folders() ?? [], documents, scope).documents;
-      const jobs = this.store.extractionJobs();
-      const extractions = this.store.extractionsByDocId();
+          ? read.documents
+          : folderSubtree(this.store.folders() ?? [], read.documents, scope).documents;
       const result: BatchCandidates = { outdated: [], failed: [], all: [] };
       for (const doc of inScope) {
-        const job = jobs.get(doc.id);
-        if (doc.status !== 'ready' || job === 'queued' || job === 'running') continue;
-        const extraction = extractions.get(doc.id);
+        if (!this.isEligible(doc, read)) continue;
+        const extraction = read.extractions.get(doc.id);
         if (extraction) {
           result.all.push(doc);
           if (isOutdatedExtraction(extraction)) result.outdated.push(doc);
@@ -127,12 +144,48 @@ export class BatchReanalysis implements BatchObserver {
   }
 
   /**
+   * The eligible/excluded split of an explicit Library selection (issue #192),
+   * in the caller's order with duplicate ids removed. Ids no longer in the
+   * library are absent: they are not members the confirmation can disclose.
+   * `null` until the Extraction index is complete. The method reads signals,
+   * so callers can wrap it in a `computed` for a live pre-confirmation split.
+   */
+  selectionEligibility(documentIds: readonly string[]): BatchSelectionEligibility | null {
+    const read = this.eligibilityRead();
+    if (read === null) return null;
+    const result: BatchSelectionEligibility = { eligible: [], excluded: [] };
+    const seen = new Set<string>();
+    for (const id of documentIds) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const doc = read.documentsById.get(id);
+      if (!doc) continue;
+      if (this.isEligible(doc, read)) result.eligible.push(doc);
+      else result.excluded.push(doc);
+    }
+    return result;
+  }
+
+  /**
    * Starts a batch over `criterion`'s matches in `scope`. Returns `false`
    * when refused: a batch is already running, the index isn't loaded, or
    * nothing matches.
    */
   start(scope: string | null, criterion: BatchCriterion): boolean {
     const members = untracked(() => this.candidates(scope)())?.[criterion] ?? [];
+    return this.run(members.map((d) => d.id));
+  }
+
+  /**
+   * Starts a batch over an explicit Library selection (issue #192, ADR 0015).
+   * The ids are filtered inside this service through the same eligibility
+   * rules as criteria membership; the eligible subset keeps the caller's
+   * order and duplicates count once. Returns `false` when refused: a batch is
+   * already running, the Extraction index isn't loaded, or no eligible
+   * members remain.
+   */
+  startSelected(documentIds: readonly string[]): boolean {
+    const members = untracked(() => this.selectionEligibility(documentIds))?.eligible ?? [];
     return this.run(members.map((d) => d.id));
   }
 
@@ -187,6 +240,34 @@ export class BatchReanalysis implements BatchObserver {
   }
 
   // -- helpers ----------------------------------------------------------------
+
+  /** The signals behind eligibility as one snapshot; `null` while the index is incomplete. */
+  private eligibilityRead(): EligibilityRead | null {
+    if (!this.store.extractionsLoaded()) return null;
+    const documents = this.store.documents() ?? [];
+    return {
+      documents,
+      documentsById: new Map(documents.map((doc) => [doc.id, doc])),
+      jobs: this.store.extractionJobs(),
+      extractions: this.store.extractionsByDocId(),
+    };
+  }
+
+  /**
+   * The single Batch re-analysis eligibility rule (ADR 0015): only a ready
+   * Document with a stored Extraction or a recorded failure qualifies.
+   * Queued/running members are already in flight; a never-analyzed Document
+   * belongs to the load sweep, never to a batch.
+   */
+  private isEligible(doc: DocumentRecord, read: EligibilityRead): boolean {
+    const job = read.jobs.get(doc.id);
+    return (
+      doc.status === 'ready' &&
+      job !== 'queued' &&
+      job !== 'running' &&
+      (read.extractions.has(doc.id) || Boolean(doc.extractionFailure))
+    );
+  }
 
   private run(documentIds: readonly string[]): boolean {
     if (this.state() !== null) return false;

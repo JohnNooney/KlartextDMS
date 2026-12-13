@@ -27,10 +27,34 @@ export const firebaseConfig = {
  */
 export const appCheckSiteKey = '6LdwGtAtAAAAAMXPVpQ0vXs81nFfn-CI-KeAK1qF';
 
-/** Emulator endpoints — ports per the emulator configuration in issue #9. */
+/**
+ * Emulator endpoints — ports per the emulator configuration in issue #9.
+ * `firebase emulators:exec` exports `*_EMULATOR_HOST` for its child processes;
+ * honor those in Node so worktrees can run isolated suites on their own ports.
+ * Browsers have no `process`, and every fallback remains the committed default.
+ */
+const env = (
+  globalThis as { process?: { env?: Record<string, string | undefined> } }
+).process?.env;
+
+function emulatorEndpoint(value: string | undefined, fallbackPort: number) {
+  if (!value) return { port: fallbackPort };
+  const separator = value.lastIndexOf(':');
+  if (separator < 0) return { port: fallbackPort };
+  const port = Number(value.slice(separator + 1));
+  return {
+    host: value.slice(0, separator),
+    port: Number.isInteger(port) && port > 0 ? port : fallbackPort,
+  };
+}
+
+const auth = emulatorEndpoint(env?.['FIREBASE_AUTH_EMULATOR_HOST'], 9099);
+const firestore = emulatorEndpoint(env?.['FIRESTORE_EMULATOR_HOST'], 8080);
+const storage = emulatorEndpoint(env?.['FIREBASE_STORAGE_EMULATOR_HOST'], 9199);
+
 export const emulatorConfig = {
-  host: 'localhost',
-  auth: { port: 9099 },
-  firestore: { port: 8080 },
-  storage: { port: 9199 },
+  host: auth.host ?? firestore.host ?? storage.host ?? 'localhost',
+  auth: { port: auth.port },
+  firestore: { port: firestore.port },
+  storage: { port: storage.port },
 } as const;
