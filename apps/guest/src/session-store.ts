@@ -1,8 +1,14 @@
 import { shallowRef } from 'vue';
 import {
+  applyDoneOccurrence,
   doneMark,
   goldenFixtureMessages,
+  projectActionItem,
+  removeDoneOccurrence,
+  scheduleFingerprint,
+  type ActionItemDoneState,
   type ActionItemStates,
+  type MonthlyActionItemDoneState,
   type GuestShowPagePayload,
   type IdentifiedActionItem,
   type PanelPresentation,
@@ -104,18 +110,70 @@ export function createReminder(actionItemId: string): void {
 }
 
 /**
- * The Bus adapter's mark-done sender (issue #144), wired by main.ts once
- * the adapter exists. The check updates the local map optimistically —
- * `doneMark` gives a computable recurrence its `doneThrough` like the
- * Host's write does — then asks the Host; its ACTION_ITEM_STATES push
- * confirms or rolls back. Standalone dev still flips the mark locally.
+ * The Bus adapter's mark-done sender (issue #144/#188), wired by main.ts once
+ * the adapter exists. The check updates the local map optimistically — a
+ * computable monthly row targets exactly its oldest unfinished Occurrence
+ * (or, for aggregate Undo, its latest Done Occurrence) and sends that date.
+ * Expanded Occurrence detail passes an explicit date: Mark done is accepted
+ * only for that same oldest target, while Undo may name any visible Done
+ * Occurrence. The Host's ACTION_ITEM_STATES push confirms or rolls back.
+ * Standalone dev still flips the mark locally.
  */
-export const doneSender = shallowRef<((actionItemId: string, done: boolean) => void) | null>(null);
+export const doneSender = shallowRef<
+  ((actionItemId: string, done: boolean, occurrenceDueDate?: string) => void) | null
+>(null);
 
-export function setActionItemDone(item: IdentifiedActionItem, done: boolean): void {
+export function setActionItemDone(
+  item: IdentifiedActionItem,
+  done: boolean,
+  requestedOccurrenceDueDate?: string,
+): void {
   const states = { ...actionItemStates.value };
-  if (done) states[item.id] = doneMark(item, new Date());
-  else delete states[item.id];
+  const current = states[item.id];
+  const now = new Date();
+  const projection = projectActionItem(item, current, now);
+
+  if (scheduleFingerprint(item.timing) !== null && isMonthlyState(current)) {
+    const aggregateTarget = done
+      ? projection.oldestUnfinishedOccurrence?.dueDate
+      : projection.latestDoneOccurrence?.dueDate;
+    const occurrenceDueDate = requestedOccurrenceDueDate ?? aggregateTarget;
+    const validTarget =
+      occurrenceDueDate !== undefined &&
+      (done
+        ? occurrenceDueDate === projection.oldestUnfinishedOccurrence?.dueDate
+        : projection.occurrences.some(
+            (occurrence) => occurrence.dueDate === occurrenceDueDate && occurrence.state === 'done',
+          ));
+
+    // Optimistically update exactly one Occurrence. Expanded detail may Undo
+    // any visible Done Occurrence; Mark done remains limited to the oldest
+    // unfinished one, so a non-oldest explicit target is never written or sent.
+    if (!validTarget || occurrenceDueDate === undefined) return;
+    states[item.id] = done
+      ? applyDoneOccurrence(current, occurrenceDueDate, now)
+      : removeDoneOccurrence(current, occurrenceDueDate);
+    actionItemStates.value = states;
+    doneSender.value?.(item.id, done, occurrenceDueDate);
+    return;
+  }
+
+  if (scheduleFingerprint(item.timing) === null) {
+    if (done) states[item.id] = { doneAt: now.toISOString() };
+    else delete states[item.id];
+  } else if (done) {
+    // Transitional pre-cutover fallback until the Host's lazy migration has
+    // written canonical monthly state.
+    states[item.id] = doneMark(item, now);
+  } else {
+    delete states[item.id];
+  }
   actionItemStates.value = states;
   doneSender.value?.(item.id, done);
+}
+
+function isMonthlyState(
+  state: ActionItemDoneState | undefined,
+): state is MonthlyActionItemDoneState {
+  return state !== undefined && 'trackingFrom' in state;
 }

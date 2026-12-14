@@ -167,6 +167,51 @@ describe('DocumentTile — per-state contract (issue #16)', () => {
   });
 });
 
+describe('DocumentTile — Library selection (issue #193)', () => {
+  it('offerSelect leads the ready tile menu with Select and emits the action', async () => {
+    const fixture = await setup(record('ready'), { offerSelect: true });
+    const actions: TileAction[] = [];
+    fixture.componentInstance.action.subscribe((a: TileAction) => actions.push(a));
+
+    openMenu(fixture);
+    expect(menuItems(fixture)[0]).toBe('Select');
+    [...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.menu-item')]
+      .find((b) => b.textContent!.includes('Select'))!
+      .click();
+    expect(actions).toEqual(['select']);
+  });
+
+  it('selection mode toggles on click and Enter, exposes pressed state, and suspends menu/drag', async () => {
+    const fixture = await setup(record('ready'), { selectionMode: true, selected: true });
+    const el = fixture.nativeElement as HTMLElement;
+    const opened = vi.fn();
+    const toggled = vi.fn();
+    fixture.componentInstance.opened.subscribe(opened);
+    fixture.componentInstance.selectionToggled.subscribe(toggled);
+
+    expect(el.getAttribute('aria-pressed')).toBe('true');
+    expect(el.getAttribute('draggable')).toBeNull();
+    expect(el.querySelector('.tile-more')).toBeNull();
+    expect(el.querySelector('.tile-select')).toBeTruthy();
+
+    el.click();
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(toggled).toHaveBeenCalledTimes(2);
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  it('selection mode suspends drop-to-retry', async () => {
+    const fixture = await setup(record('failed'), { selectionMode: true });
+    const dropped = vi.fn();
+    fixture.componentInstance.dropped.subscribe(dropped);
+    const event = new Event('drop', { bubbles: true, cancelable: true });
+    Object.assign(event, { dataTransfer: { files: [new File([new Uint8Array(1)], 'a.pdf')] } });
+
+    fixture.nativeElement.dispatchEvent(event);
+    expect(dropped).not.toHaveBeenCalled();
+  });
+});
+
 // The Extraction chip state table (issue #32): ready tiles wear a chip per
 // job state, and a failure without a stored Extraction adds ⋮ Retry analysis.
 

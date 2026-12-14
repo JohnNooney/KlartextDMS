@@ -53,7 +53,7 @@ test('reader — a Document open beside its Extraction', async () => {
 // framed in a browser window by the `library-frame` composite below.
 test('library — the Folder tree with Documents filed', async () => {
   await page().goto('/folder/root');
-  await expect(page().getByRole('heading', { level: 1, name: 'Documents' })).toBeVisible();
+  await expect(page().getByRole('heading', { level: 1, name: 'Documents' })).toBeHidden();
 
   await page().getByRole('button', { name: 'Expand Verträge' }).click();
   await page().getByRole('button', { name: 'Expand Versicherungen' }).click();

@@ -48,7 +48,8 @@ if (window.parent === window) {
   showPageSender.value = (request) => adapter.showPage(request);
   expandPanelSender.value = () => adapter.expandPanel();
   reminderSender.value = (actionItemId) => adapter.createReminder(actionItemId);
-  doneSender.value = (actionItemId, done) => adapter.setActionItemDone(actionItemId, done);
+  doneSender.value = (actionItemId, done, occurrenceDueDate) =>
+    adapter.setActionItemDone(actionItemId, done, occurrenceDueDate);
   // GUEST_READY goes out only once anonymous sign-in resolves (issue #10).
   void signInThenReady(() => signInAnonymously(auth), adapter);
 }

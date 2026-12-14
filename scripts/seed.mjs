@@ -1,11 +1,11 @@
 /**
  * Deterministic emulator seed (issues #9, #20, #22).
  *
- * Creates the demo Auth user, the prototype Folder tree, and the fixture
- * Documents — stored v2 and v1 (Outdated) Extractions, one without to exercise
- * first-time processing, and one recorded failure for Batch re-analysis
- * (issue #158). Ids are stable so the fake AI provider and e2e tests can key off
- * them; fixture Extractions in packages/bus-contract/src/fixtures/extractions.json
+ * Clears the emulators and creates the demo Auth user, the prototype Folder
+ * tree, and the fixture Documents — stored v2 and v1 (Outdated) Extractions,
+ * one without to exercise first-time processing, and one recorded failure for
+ * Batch re-analysis (issue #158). Ids are stable so the fake AI provider and
+ * e2e tests can key off them; fixture Extractions in packages/bus-contract/src/fixtures/extractions.json
  * are what the Guest's fake provider returns (issue #30).
  *
  * Run via `pnpm seed` (firebase emulators:exec … --export-on-exit), which
@@ -13,6 +13,7 @@
  * `firebase emulators:start --import` loads.
  */
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -93,21 +94,22 @@ const DOCUMENTS = [
     originalFilename: 'mietvertrag-2024.pdf',
     folderId: 'wohnung',
     hasExtraction: true,
-    // Issue #144: the recurring rent item carries a Done mark whose
-    // doneThrough is the *previous* occurrence — seeded already returned,
-    // so e2e sees the recurrence roll back into "Needs your attention".
+    // Issue #188: canonical sparse monthly state. Tracking starts at last
+    // month's rent Occurrence with no Done entry, so the item is genuinely
+    // Overdue on every run; e2e can prove Mark done targets that oldest
+    // unfinished Occurrence.
     actionItemStates: () => {
       const item = extractionFixtures['doc-mietvertrag'].actionItems.find(
         (i) => i.timing.kind === 'RECURRING',
       );
-      // Previous occurrence: this month's day if already past, else last
-      // month's. Correct for the seeded day (3 ≤ 28); the contract's
-      // nextOccurrence handles short months differently.
-      const previous = new Date();
-      previous.setDate(item.timing.dayOfMonth);
-      if (previous > new Date()) previous.setMonth(previous.getMonth() - 1);
-      const iso = `${previous.getFullYear()}-${String(previous.getMonth() + 1).padStart(2, '0')}-${String(previous.getDate()).padStart(2, '0')}`;
-      return { [actionItemId(item)]: { doneAt: new Date().toISOString(), doneThrough: iso } };
+      const iso = previousMonthlyOccurrenceIso(item.timing.dayOfMonth, new Date());
+      return {
+        [actionItemId(item)]: {
+          trackingFrom: iso,
+          scheduleFingerprint: `RECURRING:MONTHLY:dayOfMonth=${item.timing.dayOfMonth}`,
+          doneOccurrences: {},
+        },
+      };
     },
   },
   {
@@ -127,8 +129,9 @@ const DOCUMENTS = [
   // Batch re-analysis (issue #158, ADR 0015): more Outdated Extractions across
   // a parent Folder (Versicherungen) and its nested Folder (Krankenversicherung),
   // so "Outdated format" counts differ by scope. They reuse the TK fixture's
-  // bytes and v1 Extraction, re-stamped; the fake provider answers unknown ids
-  // with the golden v2 Extraction, so a batch run upgrades them.
+  // bytes and v1 Extraction, re-stamped. Hausrat additionally has a v2 fixture
+  // copy so its seeded Done mark exercises schema-upgrade carry-over; other
+  // unknown ids still fall back to the golden v2 Extraction.
   ...[
     { id: 'doc-haftpflicht', title: 'Haftpflichtversicherung', folderId: 'versicherungen' },
     { id: 'doc-hausrat', title: 'Hausratversicherung', folderId: 'versicherungen' },
@@ -171,6 +174,17 @@ const DOCUMENTS = [
   },
 ];
 
+// Last month's clamped monthly Occurrence (`YYYY-MM-DD`) — every month has
+// one, including a day-of-month beyond that month's length.
+function previousMonthlyOccurrenceIso(dayOfMonth, now) {
+  const monthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const year = monthStart.getFullYear();
+  const month = monthStart.getMonth() + 1;
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const day = Math.min(dayOfMonth, daysInMonth);
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
 // The Action Item id is a content hash computed in @klartext/bus-contract
 // (`actionItemId`) — this mirrors it so the seeded Done mark keys match the
 // ids both apps compute at read time.
@@ -194,60 +208,102 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 const bucket = getStorage(app).bucket();
 
-try {
-  await auth.getUser(USER.uid);
-} catch {
+/** Removes every Auth user, Firestore document, and Storage object the emulators hold. */
+async function clearEmulators() {
+  const emulatorUrl = (host, path) => `http://${host}${path}`;
+  const projectPath = `/emulator/v1/projects/${PROJECT_ID}`;
+  const clears = [
+    {
+      name: 'Auth',
+      method: 'DELETE',
+      target: emulatorUrl(process.env.FIREBASE_AUTH_EMULATOR_HOST, `${projectPath}/accounts`),
+    },
+    {
+      name: 'Firestore',
+      method: 'DELETE',
+      target: emulatorUrl(process.env.FIRESTORE_EMULATOR_HOST, `${projectPath}/databases/(default)/documents`),
+    },
+    {
+      name: 'Storage',
+      method: 'POST',
+      target: emulatorUrl(process.env.FIREBASE_STORAGE_EMULATOR_HOST, '/internal/reset'),
+    },
+  ];
+  await Promise.all(
+    clears.map(async ({ name, method, target }) => {
+      const response = await fetch(target, { method });
+      if (!response.ok) {
+        throw new Error(`clearing the ${name} emulator failed: ${response.status} ${await response.text()}`);
+      }
+    }),
+  );
+}
+
+/**
+ * Restores the emulators to the exact deterministic seed. Clearing first is
+ * what makes reseeding idempotent (issue #180): otherwise a Document seeded
+ * without an Extraction keeps the `extractions/current` written by an earlier
+ * run, and leftover uploads, Auth users, and Done marks leak across specs.
+ */
+export async function seedEmulator() {
+  await clearEmulators();
+
   await auth.createUser(USER);
-}
-console.log(`seeded auth user ${USER.email} (${USER.uid})`);
+  console.log(`seeded auth user ${USER.email} (${USER.uid})`);
 
-const batch = db.batch();
-for (const folder of FOLDERS) {
-  batch.set(db.doc(`users/${USER.uid}/folders/${folder.id}`), {
-    id: folder.id,
-    name: folder.name,
-    parentId: folder.parentId,
-    status: 'ready',
-    ...(folder.description ? { description: folder.description } : {}),
-    ...(folder.keywords?.length ? { keywords: folder.keywords } : {}),
-    createdAt: FieldValue.serverTimestamp(),
-    updatedAt: FieldValue.serverTimestamp(),
-  });
-}
-await batch.commit();
-console.log(`seeded ${FOLDERS.length} folders`);
-
-for (const doc of DOCUMENTS) {
-  const bytes = fixture(doc.fixtureFile ?? doc.originalFilename);
-  const storagePath = `users/${USER.uid}/documents/${doc.id}.pdf`;
-  await bucket.file(storagePath).save(bytes, { contentType: 'application/pdf' });
-  await db.doc(`users/${USER.uid}/documents/${doc.id}`).set({
-    id: doc.id,
-    ownerId: USER.uid,
-    title: doc.title,
-    originalFilename: doc.originalFilename,
-    contentType: 'application/pdf',
-    sizeBytes: bytes.length,
-    storagePath,
-    status: 'ready',
-    folderId: doc.folderId,
-    ...(doc.actionItemStates ? { actionItemStates: doc.actionItemStates() } : {}),
-    extractionFailure: doc.extractionFailure
-      ? { ...doc.extractionFailure, failedAt: FieldValue.serverTimestamp() }
-      : null,
-    createdAt: FieldValue.serverTimestamp(),
-    updatedAt: FieldValue.serverTimestamp(),
-  });
-  if (doc.hasExtraction) {
-    const stored = doc.legacyV1From
-      ? { ...legacyV1Fixtures[doc.legacyV1From], documentId: doc.id }
-      : (legacyV1Fixtures[doc.id] ?? extractionFixtures[doc.id]);
-    await db.doc(`users/${USER.uid}/documents/${doc.id}/extractions/current`).set({
-      ...stored,
+  const batch = db.batch();
+  for (const folder of FOLDERS) {
+    batch.set(db.doc(`users/${USER.uid}/folders/${folder.id}`), {
+      id: folder.id,
+      name: folder.name,
+      parentId: folder.parentId,
+      status: 'ready',
+      ...(folder.description ? { description: folder.description } : {}),
+      ...(folder.keywords?.length ? { keywords: folder.keywords } : {}),
       createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
     });
   }
-  console.log(`seeded document ${doc.id} (${doc.title})`);
+  await batch.commit();
+  console.log(`seeded ${FOLDERS.length} folders`);
+
+  for (const doc of DOCUMENTS) {
+    const bytes = fixture(doc.fixtureFile ?? doc.originalFilename);
+    const storagePath = `users/${USER.uid}/documents/${doc.id}.pdf`;
+    await bucket.file(storagePath).save(bytes, { contentType: 'application/pdf' });
+    await db.doc(`users/${USER.uid}/documents/${doc.id}`).set({
+      id: doc.id,
+      ownerId: USER.uid,
+      title: doc.title,
+      originalFilename: doc.originalFilename,
+      contentType: 'application/pdf',
+      sizeBytes: bytes.length,
+      storagePath,
+      status: 'ready',
+      folderId: doc.folderId,
+      ...(doc.actionItemStates ? { actionItemStates: doc.actionItemStates() } : {}),
+      extractionFailure: doc.extractionFailure
+        ? { ...doc.extractionFailure, failedAt: FieldValue.serverTimestamp() }
+        : null,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    if (doc.hasExtraction) {
+      const stored = doc.legacyV1From
+        ? { ...legacyV1Fixtures[doc.legacyV1From], documentId: doc.id }
+        : (legacyV1Fixtures[doc.id] ?? extractionFixtures[doc.id]);
+      await db.doc(`users/${USER.uid}/documents/${doc.id}/extractions/current`).set({
+        ...stored,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    }
+    console.log(`seeded document ${doc.id} (${doc.title})`);
+  }
+
+  console.log('seed complete');
 }
 
-console.log('seed complete');
+const invokedAs = process.argv[1] ? resolve(process.argv[1]) : undefined;
+if (invokedAs === fileURLToPath(import.meta.url)) {
+  await seedEmulator();
+}

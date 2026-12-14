@@ -9,7 +9,11 @@ export type InvalidDocumentReason = 'unsupported-type' | 'too-large';
 
 export class InvalidDocumentFileError extends Error {
   constructor(readonly reason: InvalidDocumentReason) {
-    super('Only PDF files are supported');
+    super(
+      reason === 'too-large'
+        ? `File exceeds the ${MAX_DOCUMENT_BYTES / 1024 / 1024} MB limit`
+        : 'Only PDF files are supported',
+    );
     this.name = 'InvalidDocumentFileError';
   }
 }

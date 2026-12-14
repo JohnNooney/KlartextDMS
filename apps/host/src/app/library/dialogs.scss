@@ -185,6 +185,35 @@
   margin-bottom: kt.$kt-space-3;
 }
 
+.selection-delete-list {
+  font-size: kt.$kt-text-sm;
+
+  summary {
+    color: kt.$kt-accent;
+    cursor: pointer;
+    font-weight: 500;
+  }
+
+  ul {
+    max-height: 180px;
+    overflow-y: auto;
+    margin: kt.$kt-space-2 0 0;
+    padding: kt.$kt-space-2 kt.$kt-space-3;
+    border: 1px solid kt.$kt-border;
+    border-radius: kt.$kt-radius-md;
+    background: kt.$kt-surface;
+    list-style: none;
+  }
+
+  li {
+    overflow-wrap: anywhere;
+  }
+
+  li + li {
+    margin-top: 4px;
+  }
+}
+
 // The Reminder dialog on phones (issue #122): a full-screen sheet — three
 // footer actions don't fit a narrow row, and the centred translate
 // interferes with the anchored native date picker.

@@ -16,8 +16,10 @@
 
   <app-folder-picker
     [tree]="tree()"
-    [value]="choice() === undefined ? current() : choice()!"
-    [disabledIds]="disabledIds()"
+    [value]="chosenTarget()"
+    [disabledIds]="currentDisabledIds()"
+    [disabledSubtreeIds]="disabledIds()"
+    [disabledRoot]="disableCurrent() && current() === null"
     (valueChange)="choice.set($event)"
   />
 
@@ -26,7 +28,8 @@
     <button
       type="button"
       class="btn btn-primary"
-      (click)="moved.emit(choice() === undefined ? current() : choice()!)"
-    >Move</button>
+      [disabled]="currentDisabled()"
+      (click)="moved.emit(chosenTarget())"
+    >{{ actionLabel() }}</button>
   </footer>
 </div>

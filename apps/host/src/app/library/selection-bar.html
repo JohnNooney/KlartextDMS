@@ -1,0 +1,156 @@
+<!-- Desktop: the picked set is on demand above the centred pill. -->
+<div class="selection-desktop">
+  @if (desktopListOpen()) {
+    <div class="selection-popover" data-testid="selection-popover" aria-label="Selected documents">
+      <header class="selection-list-head">
+        <strong>{{ count() }} selected</strong>
+        <button type="button" class="link" [disabled]="count() === 0" (click)="cleared.emit()">Clear</button>
+      </header>
+      @if (count() === 0) {
+        <p class="selection-empty">Click documents to add them.</p>
+      } @else {
+        <ul class="selection-rows">
+          @for (doc of documents(); track doc.id) {
+            <li>
+              <span class="selection-title" lang="de">{{ doc.title }}</span>
+              <button
+                type="button"
+                class="selection-remove"
+                (click)="removeRequested.emit(doc.id)"
+                [attr.aria-label]="'Remove ' + doc.title"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
+              </button>
+            </li>
+          }
+        </ul>
+      }
+    </div>
+  }
+
+  <div class="selection-pill" data-testid="selection-pill" role="toolbar" aria-label="Selection actions">
+    <button
+      type="button"
+      class="selection-count"
+      (click)="desktopListOpen.set(!desktopListOpen())"
+      [attr.aria-expanded]="desktopListOpen()"
+    >
+      <svg class="selection-chev" [class.is-open]="desktopListOpen()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+      {{ count() }} selected
+    </button>
+    <span class="selection-helpers" role="group" aria-label="Selection helpers">
+      <button type="button" class="link" [disabled]="!canSelectAll()" (click)="allSelected.emit()">Select all in this view</button>
+      <button type="button" class="link" [disabled]="!canSelectOutdated()" (click)="outdatedSelected.emit()">Select outdated</button>
+    </span>
+    <span class="selection-sep"></span>
+    <button
+      type="button"
+      class="btn btn-secondary"
+      [disabled]="count() === 0"
+      (click)="moveRequested.emit()"
+    >Move</button>
+    <button
+      type="button"
+      class="btn btn-danger"
+      [disabled]="count() === 0"
+      (click)="deleteRequested.emit()"
+    >Delete</button>
+    <button
+      type="button"
+      class="btn btn-primary"
+      [disabled]="count() === 0 || busy()"
+      (click)="reanalyzeRequested.emit()"
+    >Re-analyze</button>
+    <span class="selection-sep"></span>
+    <button type="button" class="selection-cancel" (click)="cancel()">Cancel</button>
+  </div>
+</div>
+
+<!-- Phone: the collapsed chip expands into the sheet. Both live in the DOM;
+     the breakpoint chooses which one is visible. -->
+<div class="selection-phone">
+  @if (!phoneSheetOpen()) {
+    <div class="selection-chip" data-testid="selection-chip">
+      <button
+        type="button"
+        class="selection-chip-count"
+        (click)="phoneSheetOpen.set(true)"
+        [attr.aria-expanded]="false"
+      >{{ count() }} selected</button>
+      <span class="selection-chip-dot" aria-hidden="true">·</span>
+      <button type="button" class="selection-chip-cancel" (click)="cancel()">Cancel</button>
+      <span class="selection-chip-dot" aria-hidden="true">·</span>
+      <button
+        type="button"
+        class="selection-chip-chev"
+        (click)="phoneSheetOpen.set(true)"
+        aria-label="Show selection actions"
+        [attr.aria-expanded]="false"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+      </button>
+    </div>
+  } @else {
+    <section class="selection-sheet" data-testid="selection-sheet" aria-label="Selection actions">
+      <header class="selection-sheet-head">
+        <strong>{{ count() }} selected</strong>
+        <button type="button" class="link" (click)="cancel()">Cancel</button>
+        <button
+          type="button"
+          class="selection-sheet-chev"
+          (click)="phoneSheetOpen.set(false)"
+          aria-label="Hide selection actions"
+          [attr.aria-expanded]="true"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+        </button>
+      </header>
+      <div class="selection-sheet-body">
+        <p class="selection-sheet-helpers">
+          <button type="button" class="link" [disabled]="!canSelectAll()" (click)="allSelected.emit()">Select all in this view</button>
+          <button type="button" class="link" [disabled]="!canSelectOutdated()" (click)="outdatedSelected.emit()">Select outdated</button>
+          <button type="button" class="link" [disabled]="count() === 0" (click)="cleared.emit()">Clear</button>
+        </p>
+        @if (count() === 0) {
+          <p class="selection-empty">Tap documents to add them.</p>
+        } @else {
+          <ul class="selection-rows">
+            @for (doc of documents(); track doc.id) {
+              <li>
+                <span class="selection-title" lang="de">{{ doc.title }}</span>
+                <button
+                  type="button"
+                  class="selection-remove"
+                  (click)="removeRequested.emit(doc.id)"
+                  [attr.aria-label]="'Remove ' + doc.title"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
+                </button>
+              </li>
+            }
+          </ul>
+        }
+        <footer class="selection-sheet-foot">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            [disabled]="count() === 0"
+            (click)="moveRequested.emit()"
+          >Move</button>
+          <button
+            type="button"
+            class="btn btn-danger"
+            [disabled]="count() === 0"
+            (click)="deleteRequested.emit()"
+          >Delete</button>
+          <button
+            type="button"
+            class="btn btn-primary"
+            [disabled]="count() === 0 || busy()"
+            (click)="reanalyzeRequested.emit()"
+          >Re-analyze</button>
+        </footer>
+      </div>
+    </section>
+  }
+</div>

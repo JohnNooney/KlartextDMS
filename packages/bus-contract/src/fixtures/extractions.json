@@ -91,6 +91,35 @@
       }
     ]
   },
+  "doc-hausrat": {
+    "documentId": "doc-hausrat",
+    "schemaVersion": 2,
+    "promptVersion": "klartext-extraction-v2",
+    "model": "gemini-2.5-flash",
+    "documentType": "HEALTH_INSURANCE",
+    "documentTypeLabel": "Health insurance notice",
+    "sourceLanguage": "de",
+    "extractionStatus": "COMPLETE",
+    "plainEnglishSummary": "Your health insurer confirms your membership and announces a higher additional contribution from January. Because of the increase you have a special right to switch insurer.",
+    "actionItems": [
+      {
+        "text": "Your contribution rises by 0.4 percentage points from 1 January. You can switch insurer until 31 January.",
+        "sourceQuote": "Sonderkündigungsrecht bis zum 31. Januar",
+        "page": 1,
+        "timing": {
+          "kind": "FIXED_DATE",
+          "dueDate": "2026-01-31"
+        }
+      }
+    ],
+    "keyTakeaways": [
+      {
+        "text": "Professional teeth cleaning is reimbursed up to €80 a year.",
+        "sourceQuote": "Professionelle Zahnreinigung bis zu 80 € jährlich",
+        "page": 2
+      }
+    ]
+  },
   "doc-finanzamt": {
     "documentId": "doc-finanzamt",
     "schemaVersion": 2,

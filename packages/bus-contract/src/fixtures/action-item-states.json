@@ -5,6 +5,18 @@
   "payload": {
     "states": {
       "ai_3f9c2e7b1d4a58": {
+        "trackingFrom": "2026-10-01",
+        "scheduleFingerprint": "RECURRING:MONTHLY:dayOfMonth=3",
+        "doneOccurrences": {
+          "2026-10-03": {
+            "doneAt": "2026-10-04T08:00:00.000Z"
+          },
+          "2026-11-03": {
+            "doneAt": "2026-10-21T08:00:00.000Z"
+          }
+        }
+      },
+      "ai_legacy_done_through": {
         "doneAt": "2026-10-21T08:00:00.000Z",
         "doneThrough": "2026-11-03"
       },

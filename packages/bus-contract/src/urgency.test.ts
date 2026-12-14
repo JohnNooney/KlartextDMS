@@ -79,7 +79,7 @@ describe('actionUrgency — RECURRING', () => {
     });
   });
 
-  it('is never Overdue: a day already passed this month rolls to next month', () => {
+  it('without canonical tracking state keeps the transitional never-Overdue read: a passed day rolls to next month', () => {
     expect(actionUrgency(monthly(21), TODAY)).toEqual({
       urgency: 'later',
       label: 'Monthly rent',
@@ -113,9 +113,10 @@ describe('nextOccurrence', () => {
     expect(nextOccurrence(27, '2026-10-27')).toBe('2026-10-27');
   });
 
-  it('skips months too short for the day', () => {
-    expect(nextOccurrence(31, '2026-02-10')).toBe('2026-03-31');
-    expect(nextOccurrence(31, '2026-04-01')).toBe('2026-05-31');
+  it('clamps months too short for the day to month-end', () => {
+    expect(nextOccurrence(31, '2026-02-10')).toBe('2026-02-28');
+    expect(nextOccurrence(31, '2026-04-01')).toBe('2026-04-30');
+    expect(nextOccurrence(29, '2028-02-10')).toBe('2028-02-29');
   });
 
   it('crosses the year boundary', () => {
@@ -180,11 +181,11 @@ describe('isDone — computable recurrence (MONTHLY + dayOfMonth)', () => {
     expect(isDone({ timing: monthly(22) }, mark('2026-10-22'), new Date(2026, 9, 23))).toBe(false);
   });
 
-  it('rolls over month-end correctly', () => {
-    // Marked on 10 Feb against the March 31st occurrence (February has no 31st).
-    expect(isDone({ timing: monthly(31) }, mark('2026-03-31'), new Date(2026, 2, 31))).toBe(true);
-    // April has no 31st either — the item returns on 1 April, not 30 April.
-    expect(isDone({ timing: monthly(31) }, mark('2026-03-31'), new Date(2026, 3, 1))).toBe(false);
+  it('rolls over clamped month-end occurrences correctly', () => {
+    // Marked against the clamped 28 Feb occurrence; on 28 Feb it is covered.
+    expect(isDone({ timing: monthly(31) }, mark('2026-02-28'), new Date(2026, 1, 28))).toBe(true);
+    // On 1 Mar the next clamped occurrence is 31 Mar, so the mark no longer covers it.
+    expect(isDone({ timing: monthly(31) }, mark('2026-02-28'), new Date(2026, 2, 1))).toBe(false);
   });
 
   it('is not Done when a computable recurrence’s mark carries no doneThrough', () => {

@@ -7,11 +7,10 @@
 // the title's row collapses (the prototype's "title swap") — the chrome
 // never grows a line, and collapsing restores the title exactly.
 .search {
-  // A fixed box — the field's width doesn't spring with the Folder title's
-  // length (it may still shrink on very narrow windows). Desktop centers
-  // it via equal flexible shares on .library-title and .toolbar-actions
-  // (see library.scss) — no margin here or it would eat the free space.
-  flex: 0 1 420px;
+  // Desktop gives the field the toolbar's free space; it may still shrink on
+  // very narrow windows. The hidden desktop title takes no layout share (see
+  // library.scss), so the field starts at the toolbar's leading edge.
+  flex: 1 1 0%;
   display: flex;
   align-items: center;
   gap: kt.$kt-space-2;

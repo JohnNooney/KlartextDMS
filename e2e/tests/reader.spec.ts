@@ -19,7 +19,8 @@ test('a filed Document opens with its stored Extraction beside the PDF', async (
   await page().goto('/folder/root');
   await page().getByRole('button', { name: 'Expand Verträge' }).click();
   await page().getByRole('treeitem', { name: 'Wohnung' }).click();
-  await expect(page().getByRole('heading', { level: 1, name: 'Wohnung' })).toBeVisible();
+  // Desktop hides the toolbar Folder title; sidebar selection carries location (issue #193).
+  await expect(page().locator('.tree-row.is-selected')).toContainText('Wohnung');
 
   await tile(page(), 'Mietvertrag 2024').click();
 
@@ -31,7 +32,7 @@ test('a filed Document opens with its stored Extraction beside the PDF', async (
   await expect(panel.getByRole('heading', { name: 'Needs your attention' })).toBeVisible();
 
   await page().getByRole('button', { name: 'Back to Wohnung' }).click();
-  await expect(page().getByRole('heading', { level: 1, name: 'Wohnung' })).toBeVisible();
+  await expect(page().locator('.tree-row.is-selected')).toContainText('Wohnung');
 });
 
 // Journey: paging through a multi-page Document in the pdf.js viewer.

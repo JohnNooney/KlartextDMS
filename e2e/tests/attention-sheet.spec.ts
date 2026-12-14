@@ -1,11 +1,11 @@
 import { devices, expect, test } from '@playwright/test';
 import { animationsSettled, browseRoot, signedInPage } from './support';
 
-// Journey (issue #153, ADR 0014): on a phone the attention "See All" sheet
-// is a real modal sheet on the shared Sheet primitive — it opens at the
-// medium detent, the grabber tap grows it to large, and a grabber swipe
-// down closes it. The sheet chrome has no "Done" — that's the Action Item
-// state, not a close affordance.
+// Journey (issues #153/#182, ADR 0014): on a phone the Count banner opens
+// the attention "See All" sheet — a real modal sheet on the shared Sheet
+// primitive. It opens at the medium detent, the grabber tap grows it to
+// large, and a grabber swipe down closes it. The sheet chrome has no
+// "Done" — that's the Action Item state, not a close affordance.
 const page = signedInPage({ ...devices['iPhone 13'] });
 
 const sheet = () => page().getByRole('dialog', { name: 'Needs your attention' });
@@ -15,7 +15,7 @@ test('the See All sheet rests at medium, taps to large, and swipes down to close
   await browseRoot(page());
   await page()
     .getByRole('region', { name: 'Needs your attention' })
-    .getByRole('button', { name: 'See All' })
+    .getByRole('button', { name: /See All/ })
     .tap();
 
   // Opens at medium — about half the viewport.

@@ -207,6 +207,18 @@ describe('sanitizeSetActionItemDone', () => {
     ).toEqual({ actionItemId: 'ai_9f', done: false });
   });
 
+  it('carries an optional targeted Occurrence due date', () => {
+    expect(
+      sanitizeSetActionItemDone({ actionItemId: 'ai_9f', done: true, occurrenceDueDate: '2026-10-25' }),
+    ).toEqual({ actionItemId: 'ai_9f', done: true, occurrenceDueDate: '2026-10-25' });
+  });
+
+  it('strips a malformed targeted Occurrence due date rather than dropping the request', () => {
+    expect(
+      sanitizeSetActionItemDone({ actionItemId: 'ai_9f', done: true, occurrenceDueDate: 25 }),
+    ).toEqual({ actionItemId: 'ai_9f', done: true });
+  });
+
   it.each([
     ['a missing id', { done: true }],
     ['an empty id', { actionItemId: '', done: true }],
@@ -221,18 +233,35 @@ describe('sanitizeSetActionItemDone', () => {
 });
 
 describe('sanitizeActionItemStates', () => {
-  it('accepts a map of well-formed states and strips extras', () => {
+  it('accepts simple, canonical monthly, and transitional legacy states while stripping extras', () => {
     expect(
       sanitizeActionItemStates({
         states: {
-          ai_1: { doneAt: '2026-10-21T08:00:00.000Z', doneThrough: '2026-11-03', extra: 1 },
-          ai_2: { doneAt: '2026-10-18T17:32:11.000Z' },
+          ai_legacy: { doneAt: '2026-10-21T08:00:00.000Z', doneThrough: '2026-11-03', extra: 1 },
+          ai_simple: { doneAt: '2026-10-18T17:32:11.000Z' },
+          ai_monthly: {
+            trackingFrom: '2026-10-01',
+            scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+            doneAt: '2026-10-21T08:00:00.000Z',
+            doneThrough: '2026-11-03',
+            doneOccurrences: {
+              '2026-10-25': { doneAt: '2026-10-20T12:00:00.000Z', extra: true },
+            },
+            extra: 1,
+          },
         },
         other: true,
       }),
     ).toEqual({
-      ai_1: { doneAt: '2026-10-21T08:00:00.000Z', doneThrough: '2026-11-03' },
-      ai_2: { doneAt: '2026-10-18T17:32:11.000Z' },
+      ai_legacy: { doneAt: '2026-10-21T08:00:00.000Z', doneThrough: '2026-11-03' },
+      ai_simple: { doneAt: '2026-10-18T17:32:11.000Z' },
+      ai_monthly: {
+        trackingFrom: '2026-10-01',
+        scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+        doneOccurrences: {
+          '2026-10-25': { doneAt: '2026-10-20T12:00:00.000Z' },
+        },
+      },
     });
   });
 
@@ -244,11 +273,23 @@ describe('sanitizeActionItemStates', () => {
           missingDoneAt: { doneThrough: '2026-11-03' },
           nonObject: 7,
           badThrough: { doneAt: 'x', doneThrough: 3 },
+          monthlyWithBadOccurrence: {
+            trackingFrom: '2026-10-01',
+            scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+            doneOccurrences: {
+              '2026-10-25': { doneAt: 3 },
+            },
+          },
         },
       }),
     ).toEqual({
       good: { doneAt: 'x' },
       badThrough: { doneAt: 'x' },
+      monthlyWithBadOccurrence: {
+        trackingFrom: '2026-10-01',
+        scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+        doneOccurrences: {},
+      },
     });
   });
 

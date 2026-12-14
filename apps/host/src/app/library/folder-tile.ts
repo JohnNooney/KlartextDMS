@@ -32,7 +32,7 @@ interface MenuItem {
     '[class.is-drop-target]': 'dropHover()',
     '[attr.role]': "openable() ? 'button' : null",
     '[attr.tabindex]': 'openable() ? 0 : null',
-    '[attr.draggable]': "openable() ? 'true' : null",
+    '[attr.draggable]': "openable() && !dragSuspended() ? 'true' : null",
     '(click)': 'onTileClick()',
     '(keydown.enter)': 'onTileClick()',
     '(dragstart)': 'onDragStart($event)',
@@ -48,6 +48,8 @@ export class FolderTile {
   readonly documentCount = input(0);
   /** A delete failed, leaving `deleting` — ⋮ offers **Retry delete**. */
   readonly deleteFailed = input(false);
+  /** Library selection mode suspends filing drags while a pick is made (issue #193). */
+  readonly dragSuspended = input(false);
 
   readonly opened = output<void>();
   readonly action = output<FolderTileAction>();
@@ -97,17 +99,22 @@ export class FolderTile {
   }
 
   protected onDragStart(event: DragEvent): void {
+    if (this.dragSuspended()) {
+      event.preventDefault();
+      return;
+    }
     if (this.openable()) setDragItem(event, { kind: 'folder', id: this.folder().id });
   }
 
   protected onDragOver(event: DragEvent): void {
-    if (!this.openable() || !isItemDrag(event)) return;
+    if (this.dragSuspended() || !this.openable() || !isItemDrag(event)) return;
     event.preventDefault();
     this.dropHover.set(true);
   }
 
   protected onDrop(event: DragEvent): void {
     this.dropHover.set(false);
+    if (this.dragSuspended()) return;
     const item = this.openable() && isItemDrag(event) ? readDragItem(event) : null;
     if (!item) return;
     event.preventDefault();

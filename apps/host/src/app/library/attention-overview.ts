@@ -1,7 +1,8 @@
 import {
-  actionUrgency,
-  isDone,
+  localIsoDate,
+  projectActionItem,
   URGENCY_LABELS,
+  type ActionItemOccurrence,
   type ExtractionRecord,
   type Urgency,
 } from '@klartext/bus-contract';
@@ -23,6 +24,20 @@ export interface AttentionItem {
   sourceQuote: string;
   /** The shared timing label (ADR 0012): "Due in 4 days", "Monthly by the 3rd", "3 months’ notice · moving out"; `null` when undated. */
   timingLabel: string | null;
+  /** Monthly tracked Occurrences through the shared projection horizon; empty for every other timing. */
+  occurrences: ActionItemOccurrence[];
+  /** The aggregate Mark done target — the oldest tracked Occurrence not yet Done. */
+  oldestUnfinishedOccurrence: ActionItemOccurrence | null;
+  /** The aggregate Undo target — the latest tracked Done Occurrence. */
+  latestDoneOccurrence: ActionItemOccurrence | null;
+  /** How many unfinished tracked Occurrences are before today. */
+  missedCount: number;
+  /** The monthly history baseline, when canonical monthly state exists. */
+  trackingFrom: string | null;
+  /** The recurrence's own schedule label when the Action Item has one. */
+  scheduleLabel: string | null;
+  /** The displayed Extraction's local calendar date, used by the re-analysis history explanation. */
+  extractionDateIso: string;
 }
 
 export interface AttentionGroup {
@@ -69,7 +84,9 @@ export function buildAttentionOverview(input: AttentionOverviewInput): Attention
     const extraction = extractions.get(doc.id);
     if (!extraction) continue;
     for (const action of extraction.actionItems) {
-      const { urgency, label: timingLabel, dueDate } = actionUrgency(action.timing, today);
+      const state = doc.actionItemStates?.[action.id];
+      const projection = projectActionItem(action, state, today);
+      const { urgency, label: timingLabel, dueDate } = projection;
       const item: AttentionItem = {
         id: action.id,
         text: action.text,
@@ -79,10 +96,17 @@ export function buildAttentionOverview(input: AttentionOverviewInput): Attention
         page: action.page,
         sourceQuote: action.sourceQuote,
         timingLabel,
+        occurrences: projection.occurrences,
+        oldestUnfinishedOccurrence: projection.oldestUnfinishedOccurrence,
+        latestDoneOccurrence: projection.latestDoneOccurrence,
+        missedCount: projection.missedCount,
+        trackingFrom: state && 'trackingFrom' in state ? state.trackingFrom : null,
+        scheduleLabel: action.timing.kind === 'RECURRING' ? action.timing.scheduleLabel : null,
+        extractionDateIso: localIsoDate(new Date(extraction.createdAt.seconds * 1000)),
       };
-      // The Done mark rides on the DocumentRecord (ADR 0013) — isDone is
-      // the single definition, shared with the Guest's list.
-      if (isDone(action, doc.actionItemStates?.[action.id], today)) {
+      // The shared projection is the single aggregate read (ADR 0013),
+      // shared with the Guest's list.
+      if (projection.done) {
         done.push(item);
       } else {
         entries.push({ key: urgency, due: dueDate, item });

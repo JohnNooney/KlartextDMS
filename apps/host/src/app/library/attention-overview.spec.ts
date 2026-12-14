@@ -1,4 +1,4 @@
-import type { ActionTiming, ExtractionRecord } from '@klartext/bus-contract';
+import { localIsoDate, type ActionTiming, type ExtractionRecord } from '@klartext/bus-contract';
 import { describe, expect, it } from 'vitest';
 import type { DocumentRecord, DocumentStatus } from '../data/document';
 import type { FolderRecord } from '../data/folder';
@@ -303,5 +303,101 @@ describe('buildAttentionOverview', () => {
     const covered = [doc('d1', null, { actionItemStates: { 'd1-0': { doneAt: 'x', doneThrough: '2026-10-25' } } })];
     expect(build(covered, extractions)).toEqual([]);
     expect(buildDone(covered, extractions).map((i) => i.text)).toEqual(['rent']);
+  });
+
+  it('reads canonical monthly state through the shared projection — a newer Done Occurrence never hides an older miss', () => {
+    const rent = {
+      kind: 'RECURRING',
+      cadence: 'MONTHLY',
+      dayOfMonth: 25,
+      scheduleLabel: 'Monthly by the 25th',
+    } as const;
+    const extractions = [extraction('d1', [{ text: 'rent', timing: rent }])];
+    const state = (doneOccurrences: Record<string, { doneAt: string }>) => ({
+      trackingFrom: '2026-09-01',
+      scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+      doneOccurrences,
+    });
+
+    const missed = [
+      doc('d1', null, {
+        actionItemStates: {
+          'd1-0': state({ '2026-10-25': { doneAt: '2026-10-20T08:00:00.000Z' } }),
+        },
+      }),
+    ];
+    expect(build(missed, extractions).map((g) => [g.key, g.items.map((i) => i.text)])).toEqual([
+      ['overdue', ['rent']],
+    ]);
+    expect(buildDone(missed, extractions)).toEqual([]);
+
+    const allDone = [
+      doc('d1', null, {
+        actionItemStates: {
+          'd1-0': state({
+            '2026-09-25': { doneAt: '2026-09-25T08:00:00.000Z' },
+            '2026-10-25': { doneAt: '2026-10-20T08:00:00.000Z' },
+          }),
+        },
+      }),
+    ];
+    expect(build(allDone, extractions)).toEqual([]);
+    expect(buildDone(allDone, extractions).map((i) => i.text)).toEqual(['rent']);
+  });
+
+  it('carries the shared Occurrence projection and history metadata on aggregate rows', () => {
+    const rent = {
+      kind: 'RECURRING',
+      cadence: 'MONTHLY',
+      dayOfMonth: 25,
+      scheduleLabel: 'Monthly by the 25th',
+    } as const;
+    const documents = [
+      doc('d1', null, {
+        actionItemStates: {
+          'd1-0': {
+            trackingFrom: '2026-09-01',
+            scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+            doneOccurrences: {
+              '2026-10-25': { doneAt: '2026-10-20T08:00:00.000Z' },
+            },
+          },
+        },
+      }),
+    ];
+    const extractions = [extraction('d1', [{ text: 'rent', timing: rent }])];
+
+    const row = build(documents, extractions)[0].items[0];
+    expect(row).toMatchObject({
+      missedCount: 1,
+      trackingFrom: '2026-09-01',
+      extractionDateIso: localIsoDate(new Date(stamp.seconds * 1000)),
+    });
+    expect(row.occurrences.map((entry) => [entry.dueDate, entry.state])).toEqual([
+      ['2026-09-25', 'missed'],
+      ['2026-10-25', 'done'],
+    ]);
+    expect(row.oldestUnfinishedOccurrence?.dueDate).toBe('2026-09-25');
+    expect(row.latestDoneOccurrence?.dueDate).toBe('2026-10-25');
+
+    const doneRow = buildDone(
+      [
+        doc('d1', null, {
+          actionItemStates: {
+            'd1-0': {
+              trackingFrom: '2026-09-01',
+              scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+              doneOccurrences: {
+                '2026-09-25': { doneAt: '2026-09-25T08:00:00.000Z' },
+                '2026-10-25': { doneAt: '2026-10-20T08:00:00.000Z' },
+              },
+            },
+          },
+        }),
+      ],
+      extractions,
+    )[0];
+    expect(doneRow.occurrences).toHaveLength(2);
+    expect(doneRow.latestDoneOccurrence?.dueDate).toBe('2026-10-25');
   });
 });

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { goldenFixtureMessages, normalizeExtractionRecord } from '@klartext/bus-contract';
 import type { ActionItemStates, ExtractionRecord } from '@klartext/bus-contract';
 import { HostBus } from '../bus/host-bus';
+import { MAX_DOCUMENT_BYTES } from '../data/document';
 import type {
   DocumentRecord,
   DocumentStatus,
@@ -33,6 +34,8 @@ class FakeDocumentRepository implements DocumentRepository {
   /** Parks upload tasks until `releaseGated()`; they report half progress. */
   gated = false;
   failNextDelete = false;
+  /** Document ids whose next `setFolder` write rejects. */
+  failSetFolderOf = new Set<string>();
   /** Parks `create` after its metadata lands (and emits) until `releaseCreate()`. */
   gateCreate = false;
   private createGate: (() => void) | null = null;
@@ -98,6 +101,7 @@ class FakeDocumentRepository implements DocumentRepository {
     this.calls.push(`folder:${documentId}:${folderId}`);
     const record = this.records.get(documentId);
     if (!record) throw notFound();
+    if (this.failSetFolderOf.delete(documentId)) throw new Error('move failed');
     this.records.set(documentId, { ...record, folderId });
     this.emit();
   }
@@ -123,6 +127,8 @@ class FakeDocumentRepository implements DocumentRepository {
     this.records.set(documentId, { ...record, actionItemStates: states });
     this.emit();
   }
+
+  async setActionItemDoneOccurrence(): Promise<void> {}
 
   async getBytes(): Promise<ArrayBuffer> {
     return new Uint8Array([0x25, 0x50, 0x44, 0x46]).buffer;
@@ -378,6 +384,23 @@ describe('LibraryStore', () => {
     });
   });
 
+  it('rejects an oversized PDF with the size notification and writes no metadata', async () => {
+    const { store, repository, toasts } = setup();
+    store.uploadFiles([
+      new File([new Uint8Array(MAX_DOCUMENT_BYTES + 1)], 'gross.pdf', {
+        type: 'application/pdf',
+      }),
+    ]);
+    await flush();
+
+    expect(repository.records.size).toBe(0);
+    expect(toasts.toasts()[0]).toMatchObject({
+      tone: 'error',
+      title: 'File exceeds the 10 MB limit',
+      body: 'gross.pdf',
+    });
+  });
+
   it('cancel upload aborts the task and the Document disappears silently', async () => {
     const { store, repository, toasts } = setup();
     repository.gated = true;
@@ -534,6 +557,144 @@ describe('LibraryStore', () => {
     await store.retryDelete(id);
     expect(repository.records.has(id)).toBe(false);
     expect(store.failedDeletes().has(id)).toBe(false);
+  });
+
+  it('selection Move writes every selected Document and reports one aggregate success', async () => {
+    const { store, repository, folderRepository, toasts } = setup();
+    const target = await folderRepository.seed('Target');
+    const ids = [await repository.seed('ready'), await repository.seed('ready')];
+
+    const outcome = await store.moveDocuments(ids, target);
+
+    expect(outcome).toEqual({ succeeded: ids, failed: [], total: 2 });
+    for (const id of ids) expect(repository.records.get(id)?.folderId).toBe(target);
+    expect(toasts.toasts()).toHaveLength(1);
+    expect(toasts.toasts()[0]).toMatchObject({ tone: 'success', title: 'Moved 2 documents' });
+  });
+
+  it('selection Move treats members already at the target as done without rewriting them', async () => {
+    const { store, repository, folderRepository } = setup();
+    const target = await folderRepository.seed('Target');
+    const already = await repository.seed('ready');
+    const pending = await repository.seed('ready');
+    await repository.setFolder(already, target);
+    repository.calls.length = 0;
+
+    const outcome = await store.moveDocuments([already, pending], target);
+
+    expect(outcome).toEqual({ succeeded: [already, pending], failed: [], total: 2 });
+    expect(repository.calls.filter((call) => call.startsWith('folder:'))).toEqual([
+      `folder:${pending}:${target}`,
+    ]);
+  });
+
+  it('selection Move is best-effort, accounts for partial failure, and retries only failed members', async () => {
+    const { store, repository, folderRepository, toasts } = setup();
+    const target = await folderRepository.seed('Target');
+    const ids = [
+      await repository.seed('ready'),
+      await repository.seed('ready'),
+      await repository.seed('ready'),
+    ];
+    repository.calls.length = 0;
+    repository.failSetFolderOf.add(ids[1]!);
+
+    const outcome = await store.moveDocuments(ids, target);
+
+    expect(outcome).toEqual({ succeeded: [ids[0], ids[2]], failed: [ids[1]], total: 3 });
+    expect(repository.calls.filter((call) => call.startsWith('folder:'))).toEqual([
+      `folder:${ids[0]}:${target}`,
+      `folder:${ids[1]}:${target}`,
+      `folder:${ids[2]}:${target}`,
+    ]);
+    expect(repository.records.get(ids[0]!)?.folderId).toBe(target);
+    expect(repository.records.get(ids[1]!)?.folderId).toBeNull();
+    expect(repository.records.get(ids[2]!)?.folderId).toBe(target);
+    expect(toasts.toasts()).toHaveLength(1);
+    const toast = toasts.toasts()[0]!;
+    expect(toast).toMatchObject({ tone: 'error', title: 'Move partially completed' });
+    expect(toast.body).toBe('2 documents succeeded; 1 document needs retry.');
+
+    toast.action!.run();
+    await flush();
+
+    expect(repository.calls.filter((call) => call.startsWith('folder:'))).toEqual([
+      `folder:${ids[0]}:${target}`,
+      `folder:${ids[1]}:${target}`,
+      `folder:${ids[2]}:${target}`,
+      `folder:${ids[1]}:${target}`,
+    ]);
+    expect(repository.records.get(ids[1]!)?.folderId).toBe(target);
+    // Successful members were never moved back while the failed member retried.
+    expect(repository.records.get(ids[0]!)?.folderId).toBe(target);
+    expect(repository.records.get(ids[2]!)?.folderId).toBe(target);
+  });
+
+  it('selection Delete cancels every job, tears down every selected Document, and reports one success', async () => {
+    const { store, repository, jobs, toasts } = setup();
+    const ids = [await repository.seed('ready'), await repository.seed('ready')];
+
+    const outcome = await store.deleteDocuments(ids);
+
+    expect(outcome).toEqual({ succeeded: ids, failed: [], total: 2 });
+    expect(jobs.cancelJobsFor.mock.calls.map(([id]) => id)).toEqual(ids);
+    for (const id of ids) expect(repository.records.has(id)).toBe(false);
+    expect(toasts.toasts()).toHaveLength(1);
+    expect(toasts.toasts()[0]).toMatchObject({ tone: 'success', title: 'Deleted 2 documents' });
+  });
+
+  it('selection Delete closes an open selected Document before teardown', async () => {
+    const { store, repository, open } = setup();
+    const ids = [await repository.seed('ready'), await repository.seed('ready')];
+    store.open(ids[0]!);
+    expect(open.docId()).toBe(ids[0]);
+
+    await store.deleteDocuments(ids);
+
+    expect(open.docId()).toBeNull();
+    expect(repository.records.has(ids[0]!)).toBe(false);
+  });
+
+  it('selection Delete is best-effort, accounts for partial failure, and retries only failed members', async () => {
+    const { store, repository, jobs, toasts } = setup();
+    const ids = [
+      await repository.seed('ready'),
+      await repository.seed('ready'),
+      await repository.seed('ready'),
+    ];
+    repository.calls.length = 0;
+    repository.failNextDelete = true;
+
+    const outcome = await store.deleteDocuments(ids);
+
+    expect(outcome).toEqual({ succeeded: [ids[1], ids[2]], failed: [ids[0]], total: 3 });
+    expect(jobs.cancelJobsFor.mock.calls.map(([id]) => id)).toEqual(ids);
+    expect(repository.records.get(ids[0]!)?.status).toBe('deleting');
+    expect(repository.records.has(ids[1]!)).toBe(false);
+    expect(repository.records.has(ids[2]!)).toBe(false);
+    expect(store.failedDeletes().has(ids[0]!)).toBe(true);
+    expect(store.failedDeletes().has(ids[1]!)).toBe(false);
+    expect(store.failedDeletes().has(ids[2]!)).toBe(false);
+    expect(toasts.toasts()).toHaveLength(1);
+    const toast = toasts.toasts()[0]!;
+    expect(toast).toMatchObject({ tone: 'error', title: 'Delete partially completed' });
+    expect(toast.body).toBe('2 documents succeeded; 1 document needs retry.');
+
+    toast.action!.run();
+    await flush();
+
+    const deletes = repository.calls.filter((call) => call.startsWith('delete:'));
+    expect(deletes).toEqual([
+      `delete:${ids[0]}`,
+      `delete:${ids[1]}`,
+      `delete:${ids[2]}`,
+      `delete:${ids[0]}`,
+    ]);
+    expect(repository.records.has(ids[0]!)).toBe(false);
+    expect(store.failedDeletes().has(ids[0]!)).toBe(false);
+    // Successful members stay deleted — there is no rollback.
+    expect(repository.records.has(ids[1]!)).toBe(false);
+    expect(repository.records.has(ids[2]!)).toBe(false);
   });
 
   it('opens only ready Documents; a deleted open Document navigates back', async () => {

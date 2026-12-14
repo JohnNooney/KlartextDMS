@@ -64,6 +64,56 @@ button {
   white-space: nowrap;
 }
 
+// Phone Count banner (issue #182): one whole-width button. The count and
+// See All share the first line; reading progress wraps beneath it.
+.attention-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  min-height: kt.$kt-touch-target;
+  padding: kt.$kt-space-3 kt.$kt-space-4;
+
+  &:hover,
+  &:active {
+    background: kt.$kt-fill;
+  }
+}
+
+.attention-banner-line {
+  display: flex;
+  align-items: center;
+  gap: kt.$kt-space-3;
+  width: 100%;
+  min-width: 0;
+  font-size: kt.$kt-text-base;
+
+  strong {
+    min-width: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+}
+
+.attention-banner-see-all {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: kt.$kt-accent;
+  font-size: kt.$kt-text-sm;
+}
+
+.attention-reading {
+  display: flex;
+  align-items: center;
+  gap: kt.$kt-space-2;
+  width: 100%;
+  margin-top: kt.$kt-space-2;
+  padding-top: kt.$kt-space-2;
+  border-top: 1px solid kt.$kt-border;
+  color: kt.$kt-text-muted;
+  font-size: kt.$kt-text-xs;
+}
+
 .attention-note {
   display: flex;
   align-items: center;
@@ -75,6 +125,7 @@ button {
 }
 
 .spinner {
+  flex-shrink: 0;
   width: 12px;
   height: 12px;
   border: 2px solid kt.$kt-border-strong;
@@ -134,12 +185,6 @@ button {
   margin-right: kt.$kt-space-2;
 }
 
-.sheet-done-check {
-  margin-top: kt.$kt-space-3;
-  margin-left: kt.$kt-space-3;
-  margin-right: kt.$kt-space-1;
-}
-
 .sheet-done-toggle {
   min-height: kt.$kt-touch-target;
   cursor: pointer;
@@ -163,11 +208,29 @@ button {
   }
 }
 
-.attention-text {
+.attention-copy {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-width: 0;
+}
+
+.attention-text {
+  max-width: 100%;
   overflow: hidden;
   font-size: kt.$kt-text-sm;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// Aggregate-only card sublabel (issue #191): monthly missed count and the
+// oldest unfinished Occurrence, never expandable per-Occurrence detail.
+.attention-subline {
+  max-width: 100%;
+  overflow: hidden;
+  color: kt.$kt-text-muted;
+  font-size: kt.$kt-text-xs;
+  line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -292,43 +355,55 @@ button {
 
   li {
     position: relative;
-    display: flex;
-    align-items: flex-start;
+    display: grid;
+    grid-template-columns: 40px 40px minmax(0, 1fr);
+    grid-template-areas:
+      'done remind main'
+      '. . detail';
+    align-items: start;
 
-    // The whole row highlights — the Add-reminder icon sits inside it,
-    // not in its own column (issue #122 follow-up).
     &:hover {
       background: kt.$kt-fill;
     }
   }
 
-  li + li::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    // Inset past the Add-reminder icon column so the divider starts
-    // under the row text (issue #122 follow-up).
-    left: calc(#{kt.$kt-space-3} + 32px + #{kt.$kt-space-2});
-    right: 0;
-    height: 1px;
-    background: kt.$kt-border;
+  li + li {
+    border-top: 1px solid kt.$kt-border;
   }
 }
 
-.sheet-row {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: start;
-  gap: kt.$kt-space-3;
-  flex: 1;
-  min-width: 0;
-  padding: kt.$kt-space-3 kt.$kt-space-4 kt.$kt-space-3 0;
+// Leading-action rows (issue #182): two fixed action columns, then a
+// minmax(0, 1fr) content column that can shrink and wrap instead of pushing
+// the row sideways.
+.sheet-done-check,
+.sheet-remind {
+  align-self: start;
+  justify-self: center;
+  width: 40px;
+  height: 40px;
+  margin-top: kt.$kt-space-2;
+}
+
+.sheet-done-check {
+  grid-area: done;
 }
 
 .sheet-remind {
-  margin-top: kt.$kt-space-3;
-  margin-left: kt.$kt-space-3;
-  margin-right: kt.$kt-space-2;
+  grid-area: remind;
+}
+
+.sheet-row {
+  grid-area: main;
+  width: 100%;
+  min-width: 0;
+  padding: kt.$kt-space-3 kt.$kt-space-3 kt.$kt-space-3 0;
+}
+
+.sheet-done-list li {
+  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-areas:
+    'done main'
+    '. detail';
 }
 
 .sheet-main {
@@ -336,32 +411,39 @@ button {
   flex-direction: column;
   align-items: flex-start;
   gap: kt.$kt-space-1;
+  width: 100%;
   min-width: 0;
 }
 
 .sheet-text {
+  max-width: 100%;
   font-size: kt.$kt-text-sm;
+  line-height: 19px;
   overflow-wrap: anywhere;
 }
 
 .sheet-chip {
+  max-width: 100%;
   padding: 1px kt.$kt-space-2;
   border-radius: 999px;
   background: kt.$kt-fill;
   color: kt.$kt-text-muted;
   font-size: kt.$kt-text-xs;
   font-weight: 500;
+  line-height: 16px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .sheet-doc {
   max-width: 100%;
   color: kt.$kt-text-muted;
   font-size: kt.$kt-text-xs;
+  line-height: 16px;
   overflow-wrap: anywhere;
 }
 
 .sheet-page {
-  margin-top: 2px;
   color: kt.$kt-accent;
   font-size: kt.$kt-text-xs;
   white-space: nowrap;

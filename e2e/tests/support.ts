@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { seedEmulator } from '../../scripts/seed.mjs';
 import {
   expect,
   test,
@@ -24,7 +25,7 @@ interface FixtureExtraction {
   keyTakeaways: { text: string }[];
 }
 
-/** The seeded Extractions keyed by documentId — what the seed stores and the fake provider returns. */
+/** The fixture Extractions keyed by documentId — what the fake provider returns for seeded Documents. */
 export const seededExtraction = (documentId: string): FixtureExtraction =>
   (JSON.parse(readFileSync(repoFile('packages/bus-contract/src/fixtures/extractions.json'), 'utf8')) as
     Record<string, FixtureExtraction>)[documentId]!;
@@ -38,6 +39,9 @@ export const goldenExtraction = (): FixtureExtraction =>
 /** A per-run suffix so names created by one run never collide with another's. */
 export const unique = (label: string): string => `${label} ${Date.now().toString(36)}`;
 
+/** Restores Auth, Firestore, and Storage to the deterministic seed (issue #180). */
+export const resetEmulatorToSeed = seedEmulator;
+
 /** Signs in through the real Email/Password form and waits for the library. */
 export async function signIn(page: Page): Promise<void> {
   await page.goto('/');
@@ -48,14 +52,16 @@ export async function signIn(page: Page): Promise<void> {
 }
 
 /**
- * One signed-in page shared by every test in the file — sign-in happens once
- * per file (issue #34). Call at the top of a spec file; the specs in that file
+ * One signed-in page shared by every test in the file — the emulator is
+ * restored to the deterministic seed and sign-in happens once per file
+ * (issues #34/#180). Call at the top of a spec file; the specs in that file
  * run serially against the returned page.
  */
 export function signedInPage(contextOptions?: BrowserContextOptions): () => Page {
   let page: Page;
   test.describe.configure({ mode: 'serial' });
   test.beforeAll(async ({ browser }) => {
+    await resetEmulatorToSeed();
     page = await browser.newPage(contextOptions);
     await signIn(page);
   });
@@ -84,7 +90,15 @@ export const guestPanel = (page: Page): FrameLocator =>
 /** Opens the root Folder ("Documents") in the library. */
 export async function browseRoot(page: Page): Promise<void> {
   await page.goto('/folder/root');
-  await expect(page.getByRole('heading', { level: 1, name: 'Documents' })).toBeVisible();
+  // Issue #193 hides the redundant toolbar Folder title on desktop; phones
+  // keep it because their sidebar tree is unavailable.
+  const title = page.getByRole('heading', { level: 1, name: 'Documents' });
+  if ((page.viewportSize()?.width ?? 1280) <= 768) await expect(title).toBeVisible();
+  else {
+    await expect(title).toBeHidden();
+    await expect(page.locator('.tree-row.is-selected')).toContainText('Documents');
+  }
+  await expect(page.locator('.library-toolbar')).toBeVisible();
 }
 
 /** A Host toast by (part of) its text. */

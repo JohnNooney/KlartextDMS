@@ -1,0 +1,130 @@
+@use 'tokens' as kt;
+
+// Occurrence progressive disclosure (issue #191). The host sits in the
+// leading-action grid's content column so phone rows keep their #182
+// geometry and long dates/actions wrap instead of widening the sheet.
+:host {
+  display: block;
+  grid-area: detail;
+  min-width: 0;
+  padding: 0 kt.$kt-space-3 kt.$kt-space-3 0;
+}
+
+.sheet-occurrences-toggle {
+  display: flex;
+  align-items: center;
+  gap: kt.$kt-space-1;
+  min-height: 28px;
+  border-radius: kt.$kt-radius-sm;
+  color: kt.$kt-text-muted;
+  font-size: kt.$kt-text-xs;
+  font-weight: 500;
+
+  &:hover {
+    color: kt.$kt-accent;
+  }
+}
+
+.chevron {
+  flex-shrink: 0;
+  transition: transform 0.15s;
+
+  &.is-open {
+    transform: rotate(90deg);
+  }
+}
+
+.sheet-occurrences-body {
+  min-width: 0;
+  padding-top: kt.$kt-space-1;
+}
+
+.sheet-occurrences-note {
+  margin: 0 0 kt.$kt-space-2;
+  padding: kt.$kt-space-1 kt.$kt-space-2;
+  border-radius: kt.$kt-radius-sm;
+  background: kt.$kt-fill;
+  color: kt.$kt-text-muted;
+  font-size: kt.$kt-text-xs;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
+.sheet-occurrence-list {
+  display: flex;
+  flex-direction: column;
+  gap: kt.$kt-space-1;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sheet-occurrence-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: kt.$kt-space-1 kt.$kt-space-2;
+  min-width: 0;
+  color: kt.$kt-text;
+  font-size: kt.$kt-text-xs;
+  line-height: 18px;
+
+  time {
+    flex-shrink: 0;
+  }
+}
+
+.sheet-occurrence-state {
+  flex-shrink: 0;
+  padding: 0 kt.$kt-space-2;
+  border-radius: 999px;
+  background: kt.$kt-fill;
+  color: kt.$kt-text-muted;
+  font-weight: 500;
+  line-height: 16px;
+
+  &[data-state='missed'] {
+    background: kt.$kt-danger-tint;
+    color: kt.$kt-danger-text;
+  }
+
+  &[data-state='done'] {
+    background: kt.$kt-accent-tint;
+    color: kt.$kt-accent;
+  }
+}
+
+.sheet-occurrence-spacer {
+  flex: 1 1 8px;
+  min-width: 8px;
+}
+
+.sheet-occurrence-action,
+.sheet-occurrence-collapsed button {
+  flex-shrink: 0;
+  max-width: 100%;
+  padding: 2px kt.$kt-space-2;
+  border-radius: kt.$kt-radius-sm;
+  color: kt.$kt-accent;
+  font-size: kt.$kt-text-xs;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  white-space: normal;
+
+  &:hover {
+    background: kt.$kt-fill;
+  }
+}
+
+.sheet-occurrence-collapsed {
+  font-size: kt.$kt-text-xs;
+}
+
+:host-context(.sheet-done-list) {
+  color: kt.$kt-text-faint;
+
+  .sheet-occurrence-row,
+  .sheet-occurrences-toggle {
+    color: kt.$kt-text-faint;
+  }
+}

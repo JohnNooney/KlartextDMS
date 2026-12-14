@@ -41,10 +41,10 @@ export interface DocumentRecord {
    */
   extractionFailure?: ExtractionFailure | null;
   /**
-   * The Document's Done marks (issue #144, ADR 0013): one entry per Action
-   * Item the user marked, keyed by content-hash `actionItemId`. Absent on
-   * Documents written before the field existed. Keys whose Action Item left
-   * the Extraction are pruned when a new Extraction is saved.
+   * The Document's Action Item states (issue #144, ADR 0013): simple Done
+   * marks or monthly tracking entries, keyed by content-hash `actionItemId`.
+   * Absent on Documents written before the field existed. Keys whose Action
+   * Item left the Extraction are pruned when a new Extraction is saved.
    */
   actionItemStates?: ActionItemStates;
   /** `null` = root ("Documents"). */

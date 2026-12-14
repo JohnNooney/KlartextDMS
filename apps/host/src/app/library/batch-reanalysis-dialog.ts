@@ -1,5 +1,10 @@
 import { Component, computed, input, output, signal } from '@angular/core';
-import { documentCount, type BatchCandidates, type BatchCriterion } from '../bus/batch-reanalysis';
+import {
+  documentCount,
+  type BatchCandidates,
+  type BatchCriterion,
+  type BatchSelectionEligibility,
+} from '../bus/batch-reanalysis';
 import type { DocumentRecord } from '../data/document';
 import { folderAncestry, type FolderRecord } from '../data/folder';
 import { ModalSurface } from './modal-surface';
@@ -25,12 +30,12 @@ const CRITERIA: readonly CriterionRow[] = [
 const LARGE_BATCH = 50;
 
 /**
- * The Batch re-analysis dialog (issue #159, ADR 0015): pick a criterion over
- * the browsed Folder's subtree (the whole library at root) and start the
- * batch. Counts are live; a criterion with no matches can't be picked, and
- * the default is the first that has any — Outdated, then Couldn't analyze,
- * then All. Warns when members carry Done marks (#144) and when the batch
- * is large.
+ * The Batch re-analysis dialog (issues #159/#193, ADR 0015): either pick a
+ * criterion over the browsed Folder's subtree (the whole library at root), or
+ * confirm a hand-picked Library selection. Selection mode omits the criteria
+ * radios but keeps the eligible count and title list, exclusion disclosure,
+ * Done/Reminder warning, and large-batch quota warning. Warns when members
+ * carry Done marks (#144) and when the batch is large.
  */
 @Component({
   selector: 'app-batch-reanalysis-dialog',
@@ -39,29 +44,42 @@ const LARGE_BATCH = 50;
   imports: [ModalSurface],
 })
 export class BatchReanalysisDialog {
-  readonly candidates = input.required<BatchCandidates>();
+  /** Recursive criteria input; `null` in Library-selection mode. */
+  readonly candidates = input<BatchCandidates | null>(null);
+  /** The eligible/excluded split of a hand-picked Library selection. */
+  readonly selection = input<BatchSelectionEligibility | null>(null);
+  /** Every hand-picked member before eligibility exclusions. */
+  readonly selectionCount = input(0);
   /** The scope's Folder — `null` at root. */
   readonly scope = input<FolderRecord | null>(null);
   readonly folders = input<readonly FolderRecord[]>([]);
   readonly started = output<BatchCriterion>();
+  readonly startedSelected = output<void>();
   readonly closed = output<void>();
 
   protected readonly criteria = CRITERIA;
   protected readonly largeBatch = LARGE_BATCH;
   private readonly picked = signal<BatchCriterion | null>(null);
   protected readonly listOpen = signal(false);
+  protected readonly excludedOpen = signal(false);
 
   protected readonly selected = computed<BatchCriterion | null>(() => {
     const candidates = this.candidates();
+    if (candidates === null) return null;
     const picked = this.picked();
     if (picked !== null && candidates[picked].length > 0) return picked;
     return CRITERIA.find(({ key }) => candidates[key].length > 0)?.key ?? null;
   });
 
   protected readonly members = computed(() => {
+    const selection = this.selection();
+    if (selection !== null) return selection.eligible;
     const selected = this.selected();
-    return selected === null ? [] : this.candidates()[selected];
+    const candidates = this.candidates();
+    return selected === null || candidates === null ? [] : candidates[selected];
   });
+
+  protected readonly excluded = computed(() => this.selection()?.excluded ?? []);
 
   protected readonly withDone = computed(
     () => this.members().filter((doc) => doneCount(doc) > 0).length,
@@ -71,7 +89,7 @@ export class BatchReanalysisDialog {
   protected readonly plural = documentCount;
 
   protected count(criterion: BatchCriterion): number {
-    return this.candidates()[criterion].length;
+    return this.candidates()?.[criterion].length ?? 0;
   }
 
   protected pick(criterion: BatchCriterion): void {
@@ -87,6 +105,10 @@ export class BatchReanalysisDialog {
   }
 
   protected start(): void {
+    if (this.selection() !== null) {
+      if (this.members().length > 0) this.startedSelected.emit();
+      return;
+    }
     const selected = this.selected();
     if (selected !== null) this.started.emit(selected);
   }

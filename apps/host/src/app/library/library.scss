@@ -106,16 +106,12 @@
 }
 
 @media (min-width: 769px) {
-  // Three-column centering: the title and the button group take equal
-  // flexible shares either side of the fixed-width search field, which
-  // therefore sits dead-center in the toolbar whatever the title says.
+  // Issue #193: the sidebar tree already names the browsed Folder, so the
+  // toolbar title is redundant on desktop. Removing it from the layout lets
+  // the search field fill the free space before the trailing actions. Phones
+  // keep the title — their sidebar is hidden.
   .library-title {
-    flex: 1 1 0;
-  }
-
-  .toolbar-actions {
-    flex: 1 1 0;
-    justify-content: flex-end;
+    display: none;
   }
 }
 

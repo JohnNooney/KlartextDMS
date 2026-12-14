@@ -3,7 +3,23 @@ import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { NEVER } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
-import type { ExtractionRecord, JobDocument, Session, SessionUser } from '@klartext/bus-contract';
+import {
+  actionItemId,
+  nextOccurrence,
+  normalizeExtractionRecord,
+  scheduleFingerprint,
+} from '@klartext/bus-contract';
+import type {
+  ActionItem,
+  ActionItemStates,
+  ActionTiming,
+  ExtractionRecord,
+  JobDocument,
+  KeyTakeaway,
+  LegacyExtractionRecordV1,
+  Session,
+  SessionUser,
+} from '@klartext/bus-contract';
 import { AuthService } from '../auth.service';
 import {
   DOCUMENT_REPOSITORY,
@@ -86,6 +102,11 @@ function setup(repository = new FakeDocumentRepository()) {
 /** All INIT_SESSION payloads the fake Bus was handed. */
 function sessions(bus: { openSession: ReturnType<typeof vi.fn> }): Session[] {
   return bus.openSession.mock.calls.map(([session]) => session as Session);
+}
+
+function localIso(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 describe('ExtractionFlow — Extraction Job orchestration (issue #31)', () => {
@@ -603,13 +624,13 @@ describe('ExtractionFlow — reminder requests (issue #122)', () => {
   });
 });
 
-// Issue #144 / ADR 0013: a Done mark persists on the DocumentRecord —
+// Issue #144/#188 / ADR 0013: a Done mark persists on the DocumentRecord —
 // requested by the Guest over the Bus or toggled from the Host panel —
-// the Host validates the item against the Extraction index, computes
-// `doneThrough` for a computable recurrence, answers every write (and
-// failure) with the authoritative map, and prunes orphaned keys when a
-// new Extraction is saved.
-describe('ExtractionFlow — Action Item Done marks (issue #144)', () => {
+// the Host validates the item against the Extraction index, writes a
+// computable monthly item's one targeted Occurrence sparsely, answers every
+// write (and failure) with the authoritative map, and prunes orphaned keys
+// when a new Extraction is saved.
+describe('ExtractionFlow — Action Item Done marks (issues #144/#188/#189)', () => {
   const recurringRecord = (documentId: string): ExtractionRecord => ({
     ...storedRecord(documentId),
     actionItems: [
@@ -629,6 +650,108 @@ describe('ExtractionFlow — Action Item Done marks (issue #144)', () => {
     ],
   });
 
+  const monthlyTiming = (dayOfMonth = 25): ActionTiming => ({
+    kind: 'RECURRING',
+    cadence: 'MONTHLY',
+    dayOfMonth,
+    scheduleLabel: `Monthly by the ${dayOfMonth}th`,
+  });
+  const monthlyAction = (dayOfMonth = 25) => ({
+    text: 'Pay the rent',
+    sourceQuote: 'Miete',
+    page: 1,
+    timing: monthlyTiming(dayOfMonth),
+  });
+  const monthlyId = () => actionItemId(monthlyAction());
+  const canonicalMonthly = (
+    dayOfMonth = 25,
+    trackingFrom = '2026-10-01',
+    doneOccurrences: Record<string, string> = {},
+  ) => ({
+    trackingFrom,
+    scheduleFingerprint: scheduleFingerprint(monthlyTiming(dayOfMonth))!,
+    doneOccurrences: Object.fromEntries(
+      Object.entries(doneOccurrences).map(([dueDate, doneAt]) => [dueDate, { doneAt }]),
+    ),
+  });
+  const documentCreatedIso = (createdAt: { seconds: number }): string =>
+    localIso(new Date(createdAt.seconds * 1000));
+
+  const schemaUpgradeQuote = 'Sonderkündigungsrecht bis zum 31. Januar';
+  const flatDoneId = (sourceQuote: string) =>
+    actionItemId({ sourceQuote, timing: { kind: 'NONE' } });
+  const fixedDateAction = (sourceQuote: string): ActionItem => ({
+    text: 'Switch insurer by 31 January',
+    sourceQuote,
+    page: 1,
+    timing: { kind: 'FIXED_DATE', dueDate: '2026-01-31' },
+  });
+  const monthlyUpgradeAction = (sourceQuote: string, dayOfMonth = 25): ActionItem => ({
+    text: 'Pay the monthly charge',
+    sourceQuote,
+    page: 1,
+    timing: monthlyTiming(dayOfMonth),
+  });
+
+  function legacyRecordWithAction(documentId: string, sourceQuote: string): ExtractionRecord {
+    const legacy: LegacyExtractionRecordV1 = {
+      documentId,
+      schemaVersion: 1,
+      promptVersion: 'klartext-extraction-v1',
+      model: 'schema-upgrade-test',
+      documentType: 'HEALTH_INSURANCE',
+      sourceLanguage: 'de',
+      extractionStatus: 'COMPLETE',
+      plainEnglishSummary: 'An Outdated Extraction fixture.',
+      keyTakeaways: [
+        {
+          text: 'Switch insurer by 31 January',
+          importance: 'CRITICAL',
+          sourceQuote,
+          page: 1,
+        },
+      ],
+      createdAt: { seconds: 1_700_000_000, nanoseconds: 0 },
+    };
+    return normalizeExtractionRecord(legacy);
+  }
+
+  /** Saves `actionItems` over a stored v1 Extraction carrying one flat Done mark. */
+  async function runSchemaUpgrade(options: {
+    actionItems: ActionItem[];
+    keyTakeaways?: KeyTakeaway[];
+    extraStates?: ActionItemStates;
+    sourceQuote?: string;
+    doneAt?: string;
+  }) {
+    const sourceQuote = options.sourceQuote ?? schemaUpgradeQuote;
+    const doneAt = options.doneAt ?? '2026-10-20T08:00:00.000Z';
+    const sourceId = flatDoneId(sourceQuote);
+    const repository = new FakeDocumentRepository();
+    const doc = await repository.seed({
+      status: 'ready',
+      actionItemStates: {
+        ...(options.extraStates ?? {}),
+        [sourceId]: { doneAt },
+      },
+    });
+    const { extractions, flow, tick } = setup(repository);
+    extractions.records.set(doc.id, legacyRecordWithAction(doc.id, sourceQuote));
+    tick();
+    await flush();
+
+    flow.jobSucceeded('job-1', {
+      ...candidate(doc.id),
+      actionItems: options.actionItems,
+      keyTakeaways: options.keyTakeaways ?? [],
+    });
+    await flush();
+    tick();
+    await flush();
+
+    return { repository, doc, sourceId, doneAt };
+  }
+
   it('a Guest mark-done request persists the mark on the DocumentRecord', async () => {
     const repository = new FakeDocumentRepository();
     const doc = await repository.seed({ status: 'ready' });
@@ -645,26 +768,64 @@ describe('ExtractionFlow — Action Item Done marks (issue #144)', () => {
     await flush();
 
     const states = repository.records.get(doc.id)!.actionItemStates!;
-    expect(states[item.id]!.doneAt).toEqual(expect.any(String));
+    const state = states[item.id]!;
+    expect('doneAt' in state ? state.doneAt : undefined).toEqual(expect.any(String));
     expect(repository.calls).toContain(`action-item-states:${doc.id}`);
   });
 
-  it('a computable recurrence is stored with doneThrough = the displayed occurrence', async () => {
+  it('a computable monthly Occurrence is written sparsely at its targeted date', async () => {
     const repository = new FakeDocumentRepository();
     const doc = await repository.seed({ status: 'ready' });
     const { extractions, events, tick } = setup(repository);
     extractions.records.set(doc.id, recurringRecord(doc.id));
     tick();
     await flush();
+    const occurrenceDueDate = nextOccurrence(25, localIso(new Date()));
+
+    events.actionItemDoneRequested({
+      documentId: doc.id,
+      actionItemId: 'ai_rent',
+      done: true,
+      occurrenceDueDate,
+    });
+    await flush();
+    tick();
+    await flush();
+
+    const state = repository.records.get(doc.id)!.actionItemStates!['ai_rent']!;
+    expect(state).toMatchObject({
+      trackingFrom: localIso(new Date()),
+      scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+    });
+    expect('doneAt' in state).toBe(false);
+    expect('doneThrough' in state).toBe(false);
+    if (!('doneOccurrences' in state)) throw new Error('expected monthly state');
+    expect(state.doneOccurrences[occurrenceDueDate]?.doneAt).toEqual(expect.any(String));
+    expect(repository.calls).toContain(
+      `action-item-occurrence:${doc.id}:ai_rent:${occurrenceDueDate}`,
+    );
+  });
+
+  it('refuses a monthly write without a valid targeted Occurrence and pushes the authoritative map', async () => {
+    const repository = new FakeDocumentRepository();
+    const doc = await repository.seed({ status: 'ready' });
+    const { extractions, bus, events, open, tick } = setup(repository);
+    extractions.records.set(doc.id, recurringRecord(doc.id));
+    tick();
+    await flush();
+    open.open({ id: doc.id, folderId: null });
+    tick();
+    await flush();
+    bus.pushActionItemStates.mockClear();
+    const before = repository.records.get(doc.id)!.actionItemStates;
 
     events.actionItemDoneRequested({ documentId: doc.id, actionItemId: 'ai_rent', done: true });
     await flush();
     tick();
     await flush();
 
-    const state = repository.records.get(doc.id)!.actionItemStates!['ai_rent']!;
-    // doneThrough is the next occurrence after the write — a dayOfMonth date.
-    expect(state.doneThrough).toMatch(/^\d{4}-\d{2}-25$/);
+    expect(repository.calls.filter((call) => call.startsWith('action-item-occurrence:'))).toEqual([]);
+    expect(bus.pushActionItemStates).toHaveBeenCalledWith(before);
   });
 
   it('un-marking removes the entry', async () => {
@@ -683,7 +844,7 @@ describe('ExtractionFlow — Action Item Done marks (issue #144)', () => {
     tick();
     await flush();
 
-    expect(repository.records.get(doc.id)!.actionItemStates).toEqual({});
+    expect(repository.records.get(doc.id)!.actionItemStates?.['ai_none']).toBeUndefined();
   });
 
   it('refuses an item the Extraction no longer carries — the stored map is pushed back', async () => {
@@ -700,6 +861,7 @@ describe('ExtractionFlow — Action Item Done marks (issue #144)', () => {
     tick();
     await flush();
     bus.pushActionItemStates.mockClear();
+    repository.calls.length = 0;
 
     events.actionItemDoneRequested({ documentId: doc.id, actionItemId: 'ai_ghost', done: true });
     await flush();
@@ -707,7 +869,9 @@ describe('ExtractionFlow — Action Item Done marks (issue #144)', () => {
     await flush();
 
     expect(repository.calls).not.toContain(`action-item-states:${doc.id}`);
-    expect(bus.pushActionItemStates).toHaveBeenCalledWith(doc.actionItemStates);
+    expect(bus.pushActionItemStates).toHaveBeenCalledWith(
+      repository.records.get(doc.id)!.actionItemStates,
+    );
   });
 
   it('a failed write toasts and pushes the stored map so the Guest rolls back', async () => {
@@ -721,6 +885,7 @@ describe('ExtractionFlow — Action Item Done marks (issue #144)', () => {
     tick();
     await flush();
     bus.pushActionItemStates.mockClear();
+    const before = repository.records.get(doc.id)!.actionItemStates ?? {};
     vi.spyOn(repository, 'setActionItemStates').mockRejectedValue(new Error('offline'));
 
     events.actionItemDoneRequested({ documentId: doc.id, actionItemId: 'ai_none', done: true });
@@ -729,7 +894,7 @@ describe('ExtractionFlow — Action Item Done marks (issue #144)', () => {
     await flush();
 
     expect(toasts.toasts().map((t) => t.title)).toContain("Couldn't update the item");
-    expect(bus.pushActionItemStates).toHaveBeenCalledWith({});
+    expect(bus.pushActionItemStates).toHaveBeenCalledWith(before);
   });
 
   it('the Host panel mark shows an Undo toast that reverts the mark', async () => {
@@ -752,7 +917,7 @@ describe('ExtractionFlow — Action Item Done marks (issue #144)', () => {
     await flush();
     tick();
     await flush();
-    expect(repository.records.get(doc.id)!.actionItemStates).toEqual({});
+    expect(repository.records.get(doc.id)!.actionItemStates?.['ai_none']).toBeUndefined();
   });
 
   it('a Host-side write while the Document is open pushes the authoritative map', async () => {
@@ -788,7 +953,425 @@ describe('ExtractionFlow — Action Item Done marks (issue #144)', () => {
     tick();
     await flush();
 
-    expect(sessions(bus)[0]!.actionItemStates).toEqual(states);
+    expect(sessions(bus)[0]!.actionItemStates).toEqual(
+      repository.records.get(doc.id)!.actionItemStates,
+    );
+    expect(sessions(bus)[0]!.actionItemStates).toMatchObject(states);
+  });
+
+  it('lazily backfills a pre-v2.1 monthly item at the load day without inventing Done history', async () => {
+    const repository = new FakeDocumentRepository();
+    const doc = await repository.seed({ status: 'ready' });
+    const { extractions, tick } = setup(repository);
+    extractions.records.set(doc.id, recurringRecord(doc.id));
+
+    tick();
+    await flush();
+
+    const state = repository.records.get(doc.id)!.actionItemStates?.['ai_rent'];
+    expect(state).toEqual({
+      trackingFrom: localIso(new Date()),
+      scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+      doneOccurrences: {},
+    });
+  });
+
+  it('converts an exact legacy doneThrough on or after the cutover to one Done Occurrence', async () => {
+    const repository = new FakeDocumentRepository();
+    const dueDate = nextOccurrence(25, localIso(new Date()));
+    const doc = await repository.seed({
+      status: 'ready',
+      actionItemStates: {
+        ai_rent: { doneAt: '2026-10-20T08:00:00.000Z', doneThrough: dueDate },
+      },
+    });
+    const { extractions, tick } = setup(repository);
+    extractions.records.set(doc.id, recurringRecord(doc.id));
+
+    tick();
+    await flush();
+
+    const state = repository.records.get(doc.id)!.actionItemStates?.['ai_rent'];
+    expect(state).toEqual({
+      trackingFrom: localIso(new Date()),
+      scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+      doneOccurrences: { [dueDate]: { doneAt: '2026-10-20T08:00:00.000Z' } },
+    });
+    expect(state && 'doneThrough' in state ? state.doneThrough : undefined).toBeUndefined();
+  });
+
+  it('fabricates no history from a legacy doneThrough before the cutover or off the clamped schedule', async () => {
+    const repository = new FakeDocumentRepository();
+    const seedDay = new Date();
+    seedDay.setDate(seedDay.getDate() - 40);
+    const beforeCutover = nextOccurrence(25, localIso(seedDay));
+    const doc = await repository.seed({
+      status: 'ready',
+      actionItemStates: {
+        ai_rent: { doneAt: '2026-10-20T08:00:00.000Z', doneThrough: beforeCutover },
+      },
+    });
+    const { extractions, tick } = setup(repository);
+    extractions.records.set(doc.id, recurringRecord(doc.id));
+
+    tick();
+    await flush();
+
+    const state = repository.records.get(doc.id)!.actionItemStates?.['ai_rent'];
+    expect(state).toMatchObject({
+      trackingFrom: localIso(new Date()),
+      doneOccurrences: {},
+    });
+    expect(beforeCutover < localIso(new Date())).toBe(true);
+  });
+
+  it('a targeted monthly Undo removes only that Occurrence and preserves the rest of sparse history', async () => {
+    const repository = new FakeDocumentRepository();
+    const today = localIso(new Date());
+    const latest = nextOccurrence(25, today);
+    const seedDay = new Date();
+    seedDay.setDate(seedDay.getDate() - 40);
+    const earlier = nextOccurrence(25, localIso(seedDay));
+    const monthlyState = canonicalMonthly(25, earlier, {
+      [earlier]: '2026-10-01T08:00:00.000Z',
+      [latest]: '2026-10-20T08:00:00.000Z',
+    });
+    const doc = await repository.seed({
+      status: 'ready',
+      actionItemStates: { ai_rent: monthlyState },
+    });
+    const { extractions, events, tick } = setup(repository);
+    extractions.records.set(doc.id, recurringRecord(doc.id));
+    tick();
+    await flush();
+
+    events.actionItemDoneRequested({
+      documentId: doc.id,
+      actionItemId: 'ai_rent',
+      done: false,
+      occurrenceDueDate: latest,
+    });
+    await flush();
+    tick();
+    await flush();
+
+    const state = repository.records.get(doc.id)!.actionItemStates?.['ai_rent'];
+    if (!state || !('doneOccurrences' in state)) throw new Error('expected monthly state');
+    expect(state.doneOccurrences[latest]).toBeUndefined();
+    expect(state.doneOccurrences[earlier]).toEqual({ doneAt: '2026-10-01T08:00:00.000Z' });
+    expect(repository.calls).toContain(`action-item-occurrence:${doc.id}:ai_rent:${latest}`);
+  });
+
+  it('the Host aggregate Mark done targets the oldest unfinished Occurrence', async () => {
+    const repository = new FakeDocumentRepository();
+    const seedDay = new Date();
+    seedDay.setDate(seedDay.getDate() - 40);
+    const oldest = nextOccurrence(25, localIso(seedDay));
+    const doc = await repository.seed({
+      status: 'ready',
+      actionItemStates: { ai_rent: canonicalMonthly(25, oldest) },
+    });
+    const { extractions, flow, tick } = setup(repository);
+    extractions.records.set(doc.id, recurringRecord(doc.id));
+    tick();
+    await flush();
+
+    await flow.setActionItemDone(doc.id, 'ai_rent', true);
+    tick();
+    await flush();
+
+    expect(repository.calls).toContain(`action-item-occurrence:${doc.id}:ai_rent:${oldest}`);
+    const state = repository.records.get(doc.id)!.actionItemStates?.['ai_rent'];
+    if (!state || !('doneOccurrences' in state)) throw new Error('expected monthly state');
+    expect(state.doneOccurrences[oldest]).toBeDefined();
+  });
+
+  it('the Host explicit per-Occurrence Undo removes that date while aggregate Undo removes the latest Done Occurrence', async () => {
+    const repository = new FakeDocumentRepository();
+    const today = localIso(new Date());
+    const latest = nextOccurrence(25, today);
+    const seedDay = new Date();
+    seedDay.setDate(seedDay.getDate() - 40);
+    const earliest = nextOccurrence(25, localIso(seedDay));
+    const monthlyState = canonicalMonthly(25, earliest, {
+      [earliest]: '2026-10-01T08:00:00.000Z',
+      [latest]: '2026-10-20T08:00:00.000Z',
+    });
+    const doc = await repository.seed({
+      status: 'ready',
+      actionItemStates: { ai_rent: monthlyState },
+    });
+    const { extractions, flow, tick } = setup(repository);
+    extractions.records.set(doc.id, recurringRecord(doc.id));
+    tick();
+    await flush();
+
+    await flow.setActionItemDone(doc.id, 'ai_rent', false, earliest);
+    tick();
+    await flush();
+
+    let state = repository.records.get(doc.id)!.actionItemStates?.['ai_rent'];
+    if (!state || !('doneOccurrences' in state)) throw new Error('expected monthly state');
+    expect(state.doneOccurrences[earliest]).toBeUndefined();
+    expect(state.doneOccurrences[latest]).toEqual({ doneAt: '2026-10-20T08:00:00.000Z' });
+
+    await flow.setActionItemDone(doc.id, 'ai_rent', false);
+    tick();
+    await flush();
+
+    state = repository.records.get(doc.id)!.actionItemStates?.['ai_rent'];
+    if (!state || !('doneOccurrences' in state)) throw new Error('expected monthly state');
+    expect(state.doneOccurrences[latest]).toBeUndefined();
+    expect(repository.calls).toContain(`action-item-occurrence:${doc.id}:ai_rent:${earliest}`);
+    expect(repository.calls).toContain(`action-item-occurrence:${doc.id}:ai_rent:${latest}`);
+  });
+
+  it('an unchanged schedule retains sparse Done history when its Extraction is saved again', async () => {
+    const repository = new FakeDocumentRepository();
+    const id = monthlyId();
+    const monthlyState = canonicalMonthly(25, '2026-09-01', {
+      '2026-09-25': '2026-09-25T08:00:00.000Z',
+    });
+    const doc = await repository.seed({
+      status: 'ready',
+      actionItemStates: { [id]: monthlyState },
+    });
+    const { flow, tick } = setup(repository);
+    tick();
+    await flush();
+
+    flow.jobSucceeded('job-1', {
+      ...candidate(doc.id),
+      actionItems: [monthlyAction()],
+    });
+    await flush();
+    tick();
+    await flush();
+
+    expect(repository.records.get(doc.id)!.actionItemStates?.[id]).toEqual(monthlyState);
+  });
+
+  it('a newly discovered monthly item resets to the original Document createdAt, uncapped', async () => {
+    const repository = new FakeDocumentRepository();
+    const doc = await repository.seed({ status: 'ready' });
+    const { flow, tick } = setup(repository);
+    tick();
+    await flush();
+
+    flow.jobSucceeded('job-1', {
+      ...candidate(doc.id),
+      actionItems: [monthlyAction()],
+    });
+    await flush();
+    tick();
+    await flush();
+
+    const id = monthlyId();
+    expect(repository.records.get(doc.id)!.actionItemStates?.[id]).toEqual({
+      trackingFrom: documentCreatedIso(doc.createdAt),
+      scheduleFingerprint: scheduleFingerprint(monthlyTiming()),
+      doneOccurrences: {},
+    });
+  });
+
+  it('a changed dayOfMonth resets monthly state to the original Document createdAt', async () => {
+    const repository = new FakeDocumentRepository();
+    const id = monthlyId();
+    const doc = await repository.seed({
+      status: 'ready',
+      actionItemStates: {
+        [id]: canonicalMonthly(25, '2026-09-01', {
+          '2026-09-25': '2026-09-25T08:00:00.000Z',
+        }),
+      },
+    });
+    const { flow, tick } = setup(repository);
+    tick();
+    await flush();
+
+    flow.jobSucceeded('job-1', {
+      ...candidate(doc.id),
+      actionItems: [monthlyAction(26)],
+    });
+    await flush();
+    tick();
+    await flush();
+
+    expect(repository.records.get(doc.id)!.actionItemStates?.[id]).toEqual({
+      trackingFrom: documentCreatedIso(doc.createdAt),
+      scheduleFingerprint: scheduleFingerprint(monthlyTiming(26)),
+      doneOccurrences: {},
+    });
+  });
+
+  it('a change out of computability resets state instead of keeping monthly history', async () => {
+    const repository = new FakeDocumentRepository();
+    const id = monthlyId();
+    const doc = await repository.seed({
+      status: 'ready',
+      actionItemStates: {
+        [id]: canonicalMonthly(25, '2026-09-01', {
+          '2026-09-25': '2026-09-25T08:00:00.000Z',
+        }),
+      },
+    });
+    const { flow, tick } = setup(repository);
+    tick();
+    await flush();
+
+    flow.jobSucceeded('job-1', {
+      ...candidate(doc.id),
+      actionItems: [
+        {
+          ...monthlyAction(),
+          timing: { kind: 'RECURRING', cadence: 'WEEKLY', scheduleLabel: 'Weekly' },
+        },
+      ],
+    });
+    await flush();
+    tick();
+    await flush();
+
+    expect(repository.records.get(doc.id)!.actionItemStates?.[id]).toBeUndefined();
+  });
+
+  it('a change into computability resets a simple Done mark into canonical monthly state', async () => {
+    const repository = new FakeDocumentRepository();
+    const id = monthlyId();
+    const doc = await repository.seed({
+      status: 'ready',
+      actionItemStates: { [id]: { doneAt: '2026-10-20T08:00:00.000Z' } },
+    });
+    const { flow, tick } = setup(repository);
+    tick();
+    await flush();
+
+    flow.jobSucceeded('job-1', {
+      ...candidate(doc.id),
+      actionItems: [monthlyAction()],
+    });
+    await flush();
+    tick();
+    await flush();
+
+    expect(repository.records.get(doc.id)!.actionItemStates?.[id]).toEqual({
+      trackingFrom: documentCreatedIso(doc.createdAt),
+      scheduleFingerprint: scheduleFingerprint(monthlyTiming()),
+      doneOccurrences: {},
+    });
+  });
+
+  it('a schema upgrade carries a unique exact-quote mark to a non-computable target verbatim', async () => {
+    const target = fixedDateAction(schemaUpgradeQuote);
+    const targetId = actionItemId(target);
+    const { repository, doc, sourceId, doneAt } = await runSchemaUpgrade({
+      actionItems: [target],
+      extraStates: { ai_unrelated: { doneAt: '2026-10-19T08:00:00.000Z' } },
+    });
+
+    const states = repository.records.get(doc.id)!.actionItemStates!;
+    expect(states[targetId]).toEqual({ doneAt });
+    // The remapped source id and every still-orphaned key prune afterwards.
+    expect(states[sourceId]).toBeUndefined();
+    expect(states['ai_unrelated']).toBeUndefined();
+  });
+
+  it('does not overwrite an existing target state during schema-upgrade remapping', async () => {
+    const target = fixedDateAction(schemaUpgradeQuote);
+    const targetId = actionItemId(target);
+    const existingDoneAt = '2026-11-01T08:00:00.000Z';
+    const { repository, doc, sourceId } = await runSchemaUpgrade({
+      actionItems: [target],
+      extraStates: { [targetId]: { doneAt: existingDoneAt } },
+    });
+
+    const states = repository.records.get(doc.id)!.actionItemStates!;
+    expect(states[targetId]).toEqual({ doneAt: existingDoneAt });
+    expect(states[sourceId]).toBeUndefined();
+  });
+
+  it('drops a schema-upgrade mark when the exact quote is ambiguous on the new Extraction', async () => {
+    const first = fixedDateAction(schemaUpgradeQuote);
+    const second: ActionItem = {
+      ...fixedDateAction(schemaUpgradeQuote),
+      text: 'A second use of the same quotation',
+    };
+    const { repository, doc } = await runSchemaUpgrade({ actionItems: [first, second] });
+
+    expect(repository.records.get(doc.id)!.actionItemStates).toEqual({});
+  });
+
+  it('drops a schema-upgrade mark when the quote resurfaces only as a Key Takeaway', async () => {
+    const { repository, doc } = await runSchemaUpgrade({
+      actionItems: [],
+      keyTakeaways: [
+        {
+          text: 'Switch insurer by 31 January',
+          sourceQuote: schemaUpgradeQuote,
+          page: 1,
+        },
+      ],
+    });
+
+    expect(repository.records.get(doc.id)!.actionItemStates).toEqual({});
+  });
+
+  it('converts a schema-upgrade mark to the containing monthly Occurrence without pre-mark history', async () => {
+    const target = monthlyUpgradeAction(schemaUpgradeQuote, 25);
+    const targetId = actionItemId(target);
+    const doneAt = new Date(2026, 10, 2, 12).toISOString();
+    const { repository, doc, sourceId } = await runSchemaUpgrade({
+      actionItems: [target],
+      doneAt,
+    });
+
+    const states = repository.records.get(doc.id)!.actionItemStates!;
+    expect(states[targetId]).toEqual({
+      trackingFrom: '2026-10-25',
+      scheduleFingerprint: scheduleFingerprint(target.timing),
+      doneOccurrences: { '2026-10-25': { doneAt } },
+    });
+    expect(states[sourceId]).toBeUndefined();
+  });
+
+  it('a v2-to-v2 timing-kind change still resets instead of remapping the flat mark', async () => {
+    const repository = new FakeDocumentRepository();
+    const sourceId = flatDoneId(schemaUpgradeQuote);
+    const doneAt = '2026-10-20T08:00:00.000Z';
+    const doc = await repository.seed({
+      status: 'ready',
+      actionItemStates: { [sourceId]: { doneAt } },
+    });
+    const { extractions, flow, tick } = setup(repository);
+    extractions.records.set(
+      doc.id,
+      normalizeExtractionRecord({
+        ...candidate(doc.id),
+        actionItems: [
+          {
+            text: 'Switch insurer by 31 January',
+            sourceQuote: schemaUpgradeQuote,
+            page: 1,
+            timing: { kind: 'NONE' },
+          },
+        ],
+        createdAt: { seconds: 1_700_000_000, nanoseconds: 0 },
+      }),
+    );
+    tick();
+    await flush();
+
+    const target = monthlyUpgradeAction(schemaUpgradeQuote, 25);
+    flow.jobSucceeded('job-1', { ...candidate(doc.id), actionItems: [target], keyTakeaways: [] });
+    await flush();
+    tick();
+    await flush();
+
+    expect(repository.records.get(doc.id)!.actionItemStates?.[actionItemId(target)]).toEqual({
+      trackingFrom: documentCreatedIso(doc.createdAt),
+      scheduleFingerprint: scheduleFingerprint(target.timing),
+      doneOccurrences: {},
+    });
   });
 
   it('saving a new Extraction prunes Done keys the record no longer carries', async () => {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import type { ActionTiming, KeyTakeaway } from '@klartext/bus-contract';
+import type { ActionItemDoneState, ActionTiming, KeyTakeaway } from '@klartext/bus-contract';
 import KeyTakeawayRow from './KeyTakeawayRow.vue';
 
 // One HIG inset grouped list of Key Takeaway rows (issue #75): "Needs your
@@ -15,21 +15,32 @@ import KeyTakeawayRow from './KeyTakeawayRow.vue';
 const props = defineProps<{
   title: string;
   section: string;
-  rows: { takeaway: KeyTakeaway & { timing?: ActionTiming }; index: number }[];
+  rows: {
+    takeaway: KeyTakeaway & { timing?: ActionTiming };
+    index: number;
+    state?: ActionItemDoneState;
+  }[];
   /** The collapsed Done group — Action Items only (issue #144). */
-  doneRows?: { takeaway: KeyTakeaway & { timing?: ActionTiming }; index: number }[];
+  doneRows?: {
+    takeaway: KeyTakeaway & { timing?: ActionTiming };
+    index: number;
+    state?: ActionItemDoneState;
+  }[];
   /** Shows each row's "Add reminder" button — Action Items only (issue #122). */
   remindable?: boolean;
   /** Shows each row's "Mark done" check — Action Items only (issue #144). */
   checkable?: boolean;
   /** Every Action Item is Done — the section shows the empty message. */
   allDone?: boolean;
+  /** The displayed Extraction's local calendar date, for Occurrence history explanation. */
+  extractionDateIso?: string;
   selectedIndex: number | null;
 }>();
 const emit = defineEmits<{
   select: [index: number];
   remind: [index: number];
   toggleDone: [index: number];
+  setOccurrenceDone: [index: number, occurrenceDueDate: string, done: boolean];
 }>();
 
 const doneOpen = ref(false);
@@ -50,6 +61,8 @@ const hasDone = () => (props.doneRows?.length ?? 0) > 0;
         v-for="(row, i) in rows"
         :key="row.index"
         :takeaway="row.takeaway"
+        :action-item-state="row.state"
+        :extraction-date-iso="extractionDateIso"
         :remindable="remindable"
         :checkable="checkable"
         :selected="selectedIndex === row.index"
@@ -57,6 +70,8 @@ const hasDone = () => (props.doneRows?.length ?? 0) > 0;
         @select="emit('select', row.index)"
         @remind="emit('remind', row.index)"
         @toggle-done="emit('toggleDone', row.index)"
+        @occurrence-done="emit('setOccurrenceDone', row.index, $event, true)"
+        @occurrence-undone="emit('setOccurrenceDone', row.index, $event, false)"
       />
     </ul>
     <template v-if="hasDone()">
@@ -89,11 +104,15 @@ const hasDone = () => (props.doneRows?.length ?? 0) > 0;
           v-for="(row, i) in doneRows"
           :key="row.index"
           :takeaway="row.takeaway"
+          :action-item-state="row.state"
+          :extraction-date-iso="extractionDateIso"
           :checkable="true"
           :done="true"
           :divider="i > 0"
           @select="emit('select', row.index)"
           @toggle-done="emit('toggleDone', row.index)"
+          @occurrence-done="emit('setOccurrenceDone', row.index, $event, true)"
+          @occurrence-undone="emit('setOccurrenceDone', row.index, $event, false)"
         />
       </ul>
     </template>

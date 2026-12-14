@@ -153,6 +153,24 @@ describe('FolderTile (issue #33)', () => {
     });
   });
 
+  it('dragSuspended removes the drag affordance and ignores filing drops (issue #193)', async () => {
+    const fixture = await setup(folder(), { dragSuspended: true });
+    const el = fixture.nativeElement as HTMLElement;
+    const dropped: DragItem[] = [];
+    fixture.componentInstance.itemDropped.subscribe((item) => dropped.push(item));
+
+    expect(el.getAttribute('draggable')).toBeNull();
+    const start = dragEvent('dragstart');
+    el.dispatchEvent(start);
+    expect(start.dataTransfer!.getData(DRAG_MIME)).toBe('');
+
+    const over = dragEvent('dragover', { kind: 'document', id: 'd1' });
+    el.dispatchEvent(over);
+    expect(over.defaultPrevented).toBe(false);
+    el.dispatchEvent(dragEvent('drop', { kind: 'document', id: 'd1' }));
+    expect(dropped).toEqual([]);
+  });
+
   it('accepts a dropped item and emits it; ignores file drops', async () => {
     const fixture = await setup(folder());
     const el = fixture.nativeElement as HTMLElement;

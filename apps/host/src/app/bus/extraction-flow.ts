@@ -1,8 +1,20 @@
 import { DestroyRef, Injectable, effect, inject, untracked } from '@angular/core';
-import { doneMark, normalizeExtractionRecord } from '@klartext/bus-contract';
+import {
+  applyDoneOccurrence,
+  isOutdatedExtraction,
+  isValidOccurrenceDueDate,
+  nextOccurrence,
+  normalizeExtractionRecord,
+  projectActionItem,
+  removeDoneOccurrence,
+  scheduleFingerprint,
+} from '@klartext/bus-contract';
 import type {
   ActionItemDoneRequest,
+  ActionItemDoneState,
   ActionItemStates,
+  IdentifiedActionItem,
+  MonthlyActionItemDoneState,
   ExtractionCandidate,
   ExtractionError,
   ExtractionRecord,
@@ -276,23 +288,35 @@ export class ExtractionFlow implements HostBusProbe {
    */
   actionItemDoneRequested(request: ActionItemDoneRequest): void {
     this.enqueueDoneWrite(request.documentId, () =>
-      this.persistActionItemDone(request.documentId, request.actionItemId, request.done),
+      this.persistActionItemDone(
+        request.documentId,
+        request.actionItemId,
+        request.done,
+        request.occurrenceDueDate,
+      ),
     );
   }
 
   /**
-   * The attention overview's Mark done / un-mark (issue #144): the same
+   * The attention overview's Mark done / un-mark (issues #144/#191): the same
    * write path the Bus request takes, plus the Host-facing Undo toast a
-   * successful mark shows.
+   * successful mark shows. Expanded Occurrence detail passes an explicit date;
+   * an aggregate row resolves its oldest unfinished or latest Done target.
    */
   async setActionItemDone(
     documentId: string,
     actionItemId: string,
     done: boolean,
+    explicitOccurrenceDueDate?: string,
   ): Promise<void> {
-    const succeeded = await this.enqueueDoneWrite(documentId, () =>
-      this.persistActionItemDone(documentId, actionItemId, done),
-    );
+    const succeeded = await this.enqueueDoneWrite(documentId, () => {
+      // Resolve an aggregate write inside the serialized write: a rapid second
+      // mark must see the first write's state before choosing the next oldest
+      // unfinished Occurrence. Expanded detail instead passes its explicit date.
+      const occurrenceDueDate =
+        explicitOccurrenceDueDate ?? this.occurrenceTarget(documentId, actionItemId, done);
+      return this.persistActionItemDone(documentId, actionItemId, done, occurrenceDueDate);
+    });
     if (succeeded && done) {
       this.toasts.show({
         tone: 'success',
@@ -322,18 +346,20 @@ export class ExtractionFlow implements HostBusProbe {
   }
 
   /**
-   * Writes one Done mark (issue #144, ADR 0013): resolves the item from the
-   * Extraction index — a request for an id the Document no longer has is
-   * refused and answered with the authoritative map, rolling back the
-   * Guest's optimistic state. The Host computes `doneThrough` for a
-   * computable recurrence via the contract's `doneMark` and answers every
-   * write — including a failed one — with the authoritative map. Returns
-   * whether the write landed.
+   * Writes one Done mark (issue #144/#188, ADR 0013): resolves the item from
+   * the Extraction index - a request for an id the Document no longer has is
+   * refused and answered with the authoritative map, rolling back the Guest's
+   * optimistic state. A computable monthly item requires the targeted
+   * Occurrence date; the Host validates it against the clamped schedule,
+   * tracking baseline, and projection horizon, then writes exactly that
+   * sparse entry. Every refusal or failure still answers with the
+   * authoritative map. Returns whether the write landed.
    */
   private async persistActionItemDone(
     documentId: string,
     actionItemId: string,
     done: boolean,
+    occurrenceDueDate?: string,
   ): Promise<boolean> {
     const doc = this.docById(documentId);
     const item = this.store
@@ -342,25 +368,81 @@ export class ExtractionFlow implements HostBusProbe {
       ?.actionItems.find((i) => i.id === actionItemId);
     const current = doc?.actionItemStates ?? {};
     if (!doc || doc.status !== 'ready' || !item) {
-      // Refused — still push the authoritative map so an optimistic Guest
+      // Refused - still push the authoritative map so an optimistic Guest
       // rolls its mark back.
       if (doc && this.open.docId() === documentId) this.bus.pushActionItemStates(current);
       return false;
     }
+
+    const fingerprint = scheduleFingerprint(item.timing);
     const next: ActionItemStates = { ...current };
-    if (done) next[actionItemId] = doneMark(item, new Date());
-    else delete next[actionItemId];
+    let write: () => Promise<void>;
+    if (fingerprint !== null) {
+      const state = current[actionItemId];
+      const valid =
+        occurrenceDueDate !== undefined &&
+        isMonthlyDoneState(state) &&
+        state.scheduleFingerprint === fingerprint &&
+        isValidOccurrenceDueDate(item, state, occurrenceDueDate, new Date());
+      if (!valid) {
+        if (this.open.docId() === documentId) this.bus.pushActionItemStates(current);
+        return false;
+      }
+      const monthly = state as MonthlyActionItemDoneState;
+      const doneAt = new Date().toISOString();
+      next[actionItemId] = done
+        ? applyDoneOccurrence(monthly, occurrenceDueDate, doneAt)
+        : removeDoneOccurrence(monthly, occurrenceDueDate);
+      write = () =>
+        this.documents.setActionItemDoneOccurrence(
+          documentId,
+          actionItemId,
+          occurrenceDueDate,
+          done ? { doneAt } : null,
+        );
+    } else {
+      if (done) next[actionItemId] = { doneAt: new Date().toISOString() };
+      else delete next[actionItemId];
+      write = () => this.documents.setActionItemStates(documentId, next);
+    }
+
     try {
-      await this.documents.setActionItemStates(documentId, next);
+      await write();
       if (this.open.docId() === documentId) this.bus.pushActionItemStates(next);
       return true;
     } catch (err) {
       console.warn('[done] could not write Action Item state for', documentId, err);
       this.toasts.show({ tone: 'error', title: "Couldn't update the item", body: 'Try again.' });
-      // On failure the stored map stands — push it so the Guest rolls back.
+      // On failure the stored map stands - push it so the Guest rolls back.
       if (this.open.docId() === documentId) this.bus.pushActionItemStates(current);
       return false;
     }
+  }
+
+  /**
+   * The aggregate row's targeted Occurrence (ADR 0013): Mark done addresses
+   * the oldest unfinished Occurrence; aggregate Undo reopens the latest Done
+   * Occurrence. Non-monthly items and rows without a valid target have no
+   * date - the write path then applies its simple-state or refusal rules.
+   */
+  private occurrenceTarget(
+    documentId: string,
+    actionItemId: string,
+    done: boolean,
+  ): string | undefined {
+    const item = this.store
+      .extractionsByDocId()
+      .get(documentId)
+      ?.actionItems.find((i) => i.id === actionItemId);
+    if (!item || scheduleFingerprint(item.timing) === null) return undefined;
+    const projection = projectActionItem(
+      item,
+      this.docById(documentId)?.actionItemStates?.[actionItemId],
+      new Date(),
+    );
+    return done
+      ? projection.oldestUnfinishedOccurrence?.dueDate
+      : projection.latestDoneOccurrence?.dueDate;
   }
 
   // -- Job queue feeders ----------------------------------------------------
@@ -388,7 +470,10 @@ export class ExtractionFlow implements HostBusProbe {
       const record = await this.extractions.get(doc.id);
       if (record) {
         // Deleted while the read was in flight — never resurrect its entry.
-        if (this.docById(doc.id)) this.store.setExtraction(doc.id, record);
+        if (this.docById(doc.id)) {
+          this.store.setExtraction(doc.id, record);
+          await this.backfillMonthlyActionItemStates(doc.id, record);
+        }
         return;
       }
       if (doc.extractionFailure) return;
@@ -452,13 +537,16 @@ export class ExtractionFlow implements HostBusProbe {
   private async persist(candidate: ExtractionCandidate): Promise<void> {
     const documentId = candidate.documentId;
     try {
+      // Read before the atomic replace: only a stored Outdated Extraction
+      // opens the schema-upgrade Done remap below.
+      const replaced = await this.extractions.get(documentId);
       await this.extractions.save(documentId, candidate);
       const record =
         (await this.extractions.get(documentId)) ??
         normalizeExtractionRecord({ ...candidate, createdAt: nowTimestamp() });
       if (this.docById(documentId)) this.store.setExtraction(documentId, record);
       this.store.clearExtractionJob(documentId);
-      await this.pruneActionItemStates(documentId, record);
+      await this.reconcileActionItemStatesOnSave(documentId, record, replaced);
       const doc = this.docById(documentId);
       const member = this.batch?.isMember(documentId) ?? false;
       if (doc && this.open.docId() === documentId) {
@@ -571,31 +659,257 @@ export class ExtractionFlow implements HostBusProbe {
   }
 
   /**
-   * Orphaned Done keys — ids the new Extraction no longer carries — are
-   * pruned when an Extraction is saved (ADR 0013). Resurfacing a changed
-   * item not-Done is cheap; hiding a genuinely new one is not.
+   * The v2.1 lazy cutover (issue #188, ADR 0013): the first library load
+   * that finds a pre-v2.1 Document's Extraction writes canonical monthly
+   * state for that one Document, using the backfill day as `trackingFrom`.
+   * No server-wide batch exists; Documents without a computable monthly
+   * Action Item need no write.
    */
-  private async pruneActionItemStates(
+  private async backfillMonthlyActionItemStates(
     documentId: string,
     record: ExtractionRecord,
   ): Promise<void> {
-    const states = this.docById(documentId)?.actionItemStates;
-    if (!states) return;
-    const keep = new Set(record.actionItems.map((i) => i.id));
-    if (Object.keys(states).every((id) => keep.has(id))) return;
-    const pruned = Object.fromEntries(
-      Object.entries(states).filter(([id]) => keep.has(id)),
-    );
+    const doc = this.docById(documentId);
+    if (!doc) return;
+    const now = new Date();
+    const next = reconcileActionItemStates(doc, record, {
+      kind: 'lazy-cutover',
+      cutover: localIso(now),
+      convertedDoneAt: now.toISOString(),
+    });
+    if (!next) return;
     try {
-      await this.documents.setActionItemStates(documentId, pruned);
+      await this.documents.setActionItemStates(documentId, next);
     } catch (err) {
-      console.warn('[done] could not prune Action Item states for', documentId, err);
+      console.warn('[done] could not backfill monthly Action Item states for', documentId, err);
+    }
+  }
+
+  /**
+   * Reconciles persisted state with a newly saved Extraction (issues #188/#189,
+   * ADR 0013): unchanged monthly schedules retain sparse history; newly
+   * discovered monthly items and changed computability reset to the original
+   * Document `createdAt` as their uncapped baseline. Replacing an Outdated
+   * Extraction first gives orphaned Done marks the schema-upgrade remap;
+   * keys that still do not belong to the new Extraction are then pruned.
+   */
+  private async reconcileActionItemStatesOnSave(
+    documentId: string,
+    record: ExtractionRecord,
+    replaced: ExtractionRecord | null,
+  ): Promise<void> {
+    const doc = this.docById(documentId);
+    if (!doc) return;
+    const next = reconcileActionItemStates(doc, record, { kind: 'document-created', replaced });
+    if (!next) return;
+    try {
+      await this.documents.setActionItemStates(documentId, next);
+    } catch (err) {
+      console.warn('[done] could not reconcile Action Item states for', documentId, err);
     }
   }
 
   private docById(documentId: string): DocumentRecord | undefined {
     return this.store.documents()?.find((d) => d.id === documentId);
   }
+}
+
+type ActionItemStateReconciliation =
+  | { kind: 'document-created'; replaced: ExtractionRecord | null }
+  | { kind: 'lazy-cutover'; cutover: string; convertedDoneAt: string };
+
+/**
+ * Computes the canonical state map for an Extraction. `document-created`
+ * is the Extraction-save path: a schema upgrade first remaps eligible Done
+ * marks, ordinary orphan pruning follows, and reset monthly schedules start
+ * at the original Document `createdAt`. `lazy-cutover`
+ * is the one-time pre-v2.1 library-load path: it starts monthly tracking on
+ * the backfill day, converts one exact legacy `doneThrough`, and leaves
+ * unrelated keys untouched.
+ */
+function reconcileActionItemStates(
+  doc: DocumentRecord,
+  record: ExtractionRecord,
+  mode: ActionItemStateReconciliation,
+): ActionItemStates | null {
+  const current = doc.actionItemStates ?? {};
+  const next: ActionItemStates = { ...current };
+
+  if (mode.kind === 'document-created') {
+    if (mode.replaced && isOutdatedExtraction(mode.replaced)) {
+      carrySchemaUpgradeDoneMarks(next, mode.replaced, record);
+    }
+    const keep = new Set(record.actionItems.map((item) => item.id));
+    for (const id of Object.keys(next)) {
+      if (!keep.has(id)) delete next[id];
+    }
+  }
+
+  for (const item of record.actionItems) {
+    const fingerprint = scheduleFingerprint(item.timing);
+    const existing = next[item.id];
+    if (fingerprint !== null) {
+      if (
+        isMonthlyDoneState(existing) &&
+        existing.scheduleFingerprint === fingerprint
+      ) {
+        continue;
+      }
+      const trackingFrom =
+        mode.kind === 'lazy-cutover' ? mode.cutover : timestampLocalIso(doc.createdAt);
+      next[item.id] = {
+        trackingFrom,
+        scheduleFingerprint: fingerprint,
+        doneOccurrences:
+          mode.kind === 'lazy-cutover'
+            ? convertedLegacyDoneOccurrences(item, existing, trackingFrom, mode.convertedDoneAt)
+            : {},
+      };
+      continue;
+    }
+
+    // A change out of computability resets the item. The legacy watermark is
+    // the tell for a pre-v2.1 computable monthly mark; canonical monthly
+    // state is the tell for a v2.1 one. Ordinary simple Done state is kept.
+    if (existing && (isMonthlyDoneState(existing) || existing.doneThrough !== undefined)) {
+      delete next[item.id];
+    }
+  }
+
+  return sameActionItemStates(current, next) ? null : next;
+}
+
+/**
+ * The schema-upgrade exception (issue #189, ADR 0013): an orphaned key whose
+ * Outdated-Extraction Action Item quotation names exactly one new Action Item
+ * moves to that item before pruning. Ambiguity, absence, and Key-Takeaway-only
+ * resurfacing all leave the key to prune. `states` is the mutable working copy
+ * owned by `reconcileActionItemStates`.
+ */
+function carrySchemaUpgradeDoneMarks(
+  states: ActionItemStates,
+  replaced: ExtractionRecord,
+  record: ExtractionRecord,
+): void {
+  const keep = new Set(record.actionItems.map((item) => item.id));
+  const replacedById = new Map(replaced.actionItems.map((item) => [item.id, item]));
+  for (const [orphanId, state] of Object.entries(states)) {
+    if (keep.has(orphanId)) continue;
+    const orphanedItem = replacedById.get(orphanId);
+    if (!orphanedItem) continue;
+    const matches = record.actionItems.filter(
+      (item) => item.sourceQuote === orphanedItem.sourceQuote,
+    );
+    if (matches.length !== 1) continue;
+    const target = matches[0]!;
+    const carried = schemaUpgradeDoneState(state, target);
+    // A state already keyed to the replacement Extraction is authoritative;
+    // the older orphan must not overwrite it and then prunes normally.
+    if (carried && states[target.id] === undefined) states[target.id] = carried;
+  }
+}
+
+/** Converts one flat schema-upgrade mark for its unique target; anything else is dropped. */
+function schemaUpgradeDoneState(
+  state: ActionItemDoneState,
+  target: IdentifiedActionItem,
+): ActionItemDoneState | null {
+  const doneAt = 'doneAt' in state && typeof state.doneAt === 'string' ? state.doneAt : null;
+  if (doneAt === null) return null;
+  const fingerprint = scheduleFingerprint(target.timing);
+  if (fingerprint === null) return { doneAt };
+
+  const dayOfMonth = monthlyDayOfMonth(target);
+  const markedAt = new Date(doneAt);
+  if (dayOfMonth === undefined || Number.isNaN(markedAt.getTime())) return null;
+  const occurrenceDueDate = occurrenceContainingDoneAt(dayOfMonth, markedAt);
+  return {
+    trackingFrom: occurrenceDueDate,
+    scheduleFingerprint: fingerprint,
+    doneOccurrences: { [occurrenceDueDate]: { doneAt } },
+  };
+}
+
+/**
+ * The clamped Occurrence whose monthly cycle contains `doneAt`: the current
+ * local month's Occurrence when the mark is on or after it, otherwise the
+ * previous local month's Occurrence. The containing due date never lies after
+ * the mark, so the conversion does not fabricate pre-mark Overdue history.
+ */
+function occurrenceContainingDoneAt(dayOfMonth: number, doneAt: Date): string {
+  const doneIso = localIso(doneAt);
+  const currentMonthOccurrence = nextOccurrence(dayOfMonth, `${doneIso.slice(0, 7)}-01`);
+  if (doneIso >= currentMonthOccurrence) return currentMonthOccurrence;
+
+  // Noon avoids any time-zone transition ambiguity around local midnight.
+  const previousMonth = new Date(doneAt.getFullYear(), doneAt.getMonth() - 1, 1, 12);
+  return nextOccurrence(dayOfMonth, localIso(previousMonth));
+}
+
+/** Converts only an exact post-cutover legacy watermark; no earlier history is fabricated. */
+function convertedLegacyDoneOccurrences(
+  item: IdentifiedActionItem,
+  state: ActionItemDoneState | undefined,
+  cutover: string,
+  convertedDoneAt: string,
+): MonthlyActionItemDoneState['doneOccurrences'] {
+  if (!state || isMonthlyDoneState(state)) return {};
+  const doneThrough = state.doneThrough;
+  const dayOfMonth = monthlyDayOfMonth(item);
+  if (
+    doneThrough === undefined ||
+    dayOfMonth === undefined ||
+    doneThrough < cutover ||
+    !isActualClampedOccurrence(dayOfMonth, doneThrough)
+  ) {
+    return {};
+  }
+  return {
+    [doneThrough]: {
+      doneAt: typeof state.doneAt === 'string' ? state.doneAt : convertedDoneAt,
+    },
+  };
+}
+
+function monthlyDayOfMonth(item: IdentifiedActionItem): number | undefined {
+  const timing = item.timing;
+  return timing.kind === 'RECURRING' && timing.cadence === 'MONTHLY'
+    ? timing.dayOfMonth
+    : undefined;
+}
+
+/** Whether `iso` is the actual clamped Occurrence of its own calendar month. */
+function isActualClampedOccurrence(dayOfMonth: number, iso: string): boolean {
+  if (!isIsoDateString(iso)) return false;
+  return nextOccurrence(dayOfMonth, `${iso.slice(0, 7)}-01`) === iso;
+}
+
+function isMonthlyDoneState(
+  state: ActionItemDoneState | undefined,
+): state is MonthlyActionItemDoneState {
+  return (
+    state !== undefined &&
+    'trackingFrom' in state &&
+    typeof state.trackingFrom === 'string' &&
+    typeof state.scheduleFingerprint === 'string' &&
+    typeof state.doneOccurrences === 'object' &&
+    state.doneOccurrences !== null
+  );
+}
+
+function timestampLocalIso(timestamp: DocumentRecord['createdAt']): string {
+  return localIso(new Date(timestamp.seconds * 1000));
+}
+
+function localIso(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function isIsoDateString(iso: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const date = new Date(`${iso}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === iso;
 }
 
 /** Entry-wise equality — snapshots rebuild records, so reference isn't enough. */
@@ -609,11 +923,30 @@ function sameActionItemStates(
   for (const id of keys) {
     const la = left[id];
     const lb = right[id];
-    if (!la !== !lb || (la && lb && (la.doneAt !== lb.doneAt || la.doneThrough !== lb.doneThrough))) {
-      return false;
-    }
+    if (!la !== !lb) return false;
+    if (la && lb && !sameActionItemState(la, lb)) return false;
   }
   return true;
+}
+
+function sameActionItemState(a: ActionItemStates[string], b: ActionItemStates[string]): boolean {
+  const aMonthly = 'trackingFrom' in a;
+  const bMonthly = 'trackingFrom' in b;
+  if (aMonthly !== bMonthly) return false;
+  if (aMonthly && bMonthly) {
+    if (a.trackingFrom !== b.trackingFrom || a.scheduleFingerprint !== b.scheduleFingerprint) {
+      return false;
+    }
+    const occurrenceKeys = new Set([
+      ...Object.keys(a.doneOccurrences),
+      ...Object.keys(b.doneOccurrences),
+    ]);
+    for (const dueDate of occurrenceKeys) {
+      if (a.doneOccurrences[dueDate]?.doneAt !== b.doneOccurrences[dueDate]?.doneAt) return false;
+    }
+    return true;
+  }
+  return !aMonthly && !bMonthly && a.doneAt === b.doneAt && a.doneThrough === b.doneThrough;
 }
 
 function nowTimestamp(): ExtractionRecord['createdAt'] {

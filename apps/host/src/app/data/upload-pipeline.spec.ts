@@ -81,6 +81,7 @@ class FakeDocumentRepository implements DocumentRepository {
   }
 
   async setActionItemStates(): Promise<void> {}
+  async setActionItemDoneOccurrence(): Promise<void> {}
 
   async rename(documentId: string, title: string): Promise<void> {
     const record = this.records.get(documentId);

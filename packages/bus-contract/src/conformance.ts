@@ -59,8 +59,9 @@ export interface HostProbe {
   reminderRequested(request: ReminderRequest): void;
   /**
    * GUEST_SET_ACTION_ITEM_DONE arrived for the current Session (issue #144):
-   * `documentId` is the Session's Document — the envelope carries only the
-   * Action Item's id and the wanted state, wire-vetted. The app resolves the
+   * `documentId` is the Session's Document — the envelope carries the
+   * Action Item's id, wanted state, and optional targeted Occurrence due
+   * date, wire-vetted. The app resolves the
    * item from `extractionsByDocId`, owns the write, and answers with an
    * `ACTION_ITEM_STATES` push — also on failure, to roll back the Guest's
    * optimistic state.
@@ -95,7 +96,7 @@ export interface HostAdapter {
    */
   setPresentation(mode: PanelPresentation): void;
   /**
-   * Pushes the open Document's authoritative Done map (issue #144):
+   * Pushes the open Document's authoritative Action Item state map (issue #144):
    * `ACTION_ITEM_STATES` under the current Session — after every write
    * (including a failed one, which rolls back the Guest's optimistic state)
    * and on Host-side changes while the Document is open. Silent without a
@@ -112,7 +113,7 @@ export interface GuestProbe {
   presentationApplied(mode: PanelPresentation): void;
   /**
    * An `ACTION_ITEM_STATES` push with a wire-vetted `states` map was applied
-   * (issue #144): the authoritative Done map for the open Document — it
+   * (issue #144): the authoritative Action Item state map for the open Document — it
    * replaces the local map wholesale, optimistic marks included.
    */
   actionItemStatesApplied(states: ActionItemStates): void;
@@ -163,7 +164,7 @@ export interface GuestAdapter {
    * `ACTION_ITEM_STATES` push confirms or rolls it back. Silent while no
    * Session exists.
    */
-  setActionItemDone(actionItemId: string, done: boolean): void;
+  setActionItemDone(actionItemId: string, done: boolean, occurrenceDueDate?: string): void;
   dispose(): void;
 }
 
@@ -626,14 +627,14 @@ export function runBusContractConformance(adapters: ConformanceAdapters): void {
       guest.mount();
       host.openSession(session);
 
-      guest.setActionItemDone('ai_3f9c2e7b1d4a58', true);
+      guest.setActionItemDone('ai_3f9c2e7b1d4a58', true, '2026-11-03');
 
       expect(envelopesOf(wireToHost, 'GUEST_SET_ACTION_ITEM_DONE')).toEqual([
         {
           v: 1,
           type: 'GUEST_SET_ACTION_ITEM_DONE',
           sessionId: session.sessionId,
-          payload: { actionItemId: 'ai_3f9c2e7b1d4a58', done: true },
+          payload: { actionItemId: 'ai_3f9c2e7b1d4a58', done: true, occurrenceDueDate: '2026-11-03' },
         },
       ]);
       // The adapter binds the Session's Document — the wire payload had none.
@@ -641,6 +642,7 @@ export function runBusContractConformance(adapters: ConformanceAdapters): void {
         documentId: session.documentId,
         actionItemId: 'ai_3f9c2e7b1d4a58',
         done: true,
+        occurrenceDueDate: '2026-11-03',
       });
     });
 
@@ -686,20 +688,41 @@ export function runBusContractConformance(adapters: ConformanceAdapters): void {
       expect(hostProbe.actionItemDoneRequested).not.toHaveBeenCalled();
     });
 
-    it('pushes the authoritative Done map to the Guest: ACTION_ITEM_STATES under the current Session (issue #144)', () => {
+    it('pushes the authoritative Action Item state map to the Guest: ACTION_ITEM_STATES under the current Session (issue #144)', () => {
       const host = makeHost();
       const guest = makeGuest();
       guest.mount();
       host.openSession(session);
 
       const states: ActionItemStates = {
-        ai_3f9c2e7b1d4a58: { doneAt: '2026-10-21T08:00:00.000Z', doneThrough: '2026-11-03' },
+        ai_3f9c2e7b1d4a58: {
+          trackingFrom: '2026-10-01',
+          scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=3',
+          doneOccurrences: {
+            '2026-10-03': { doneAt: '2026-10-04T08:00:00.000Z' },
+            '2026-11-03': { doneAt: '2026-10-21T08:00:00.000Z' },
+          },
+        },
       };
       host.pushActionItemStates(states);
 
       expect(envelopesOf(wireToGuest, 'ACTION_ITEM_STATES')).toEqual([
         { v: 1, type: 'ACTION_ITEM_STATES', sessionId: session.sessionId, payload: { states } },
       ]);
+      expect(guestProbe.actionItemStatesApplied).toHaveBeenCalledWith(states);
+    });
+
+    it('preserves transitional legacy doneThrough state for pre-cutover Documents', () => {
+      const host = makeHost();
+      const guest = makeGuest();
+      guest.mount();
+      host.openSession(session);
+
+      const states: ActionItemStates = {
+        ai_legacy: { doneAt: '2026-10-21T08:00:00.000Z', doneThrough: '2026-11-03' },
+      };
+      host.pushActionItemStates(states);
+
       expect(guestProbe.actionItemStatesApplied).toHaveBeenCalledWith(states);
     });
 
@@ -745,11 +768,21 @@ export function runBusContractConformance(adapters: ConformanceAdapters): void {
           states: {
             good: { doneAt: '2026-10-21T08:00:00.000Z' },
             bad: { doneThrough: '2026-11-03' },
+            monthlyBadOccurrence: {
+              trackingFrom: '2026-10-01',
+              scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+              doneOccurrences: { '2026-10-25': { doneAt: 3 } },
+            },
           },
         },
       });
       expect(guestProbe.actionItemStatesApplied).toHaveBeenCalledWith({
         good: { doneAt: '2026-10-21T08:00:00.000Z' },
+        monthlyBadOccurrence: {
+          trackingFrom: '2026-10-01',
+          scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+          doneOccurrences: {},
+        },
       });
     });
 

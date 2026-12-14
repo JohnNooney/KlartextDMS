@@ -4,6 +4,9 @@
 # Firebase build and deployment files
 /firebase-debug.log
 /firebase-debug.*.log
+# Generated environment-specific Hosting configs (issue #72)
+/firebase.emulator.json
+/firebase.preview.json
 
 # Firebase Hosting
 *.cache

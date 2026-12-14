@@ -5,6 +5,7 @@ import {
   ElementRef,
   inject,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { BatchReanalysis, type BatchCriterion } from '../bus/batch-reanalysis';
@@ -22,6 +23,7 @@ import { AttentionPanel } from './attention-panel';
 import { BatchProgressStrip } from './batch-progress-strip';
 import { BatchReanalysisDialog } from './batch-reanalysis-dialog';
 import { buildAttentionOverview, readyDocumentsInScope, type AttentionItem } from './attention-overview';
+import { documentCountLabel } from './selected-documents';
 import { DeleteDialog } from './delete-dialog';
 import { DocumentTile, type TileAction } from './document-tile';
 import { describeContents } from './folder-contents';
@@ -34,6 +36,8 @@ import { modalSurfaceOpen } from './modal-surface';
 import { MoveDialog } from './move-dialog';
 import { RenameDialog } from './rename-dialog';
 import { SearchResults } from './search-results';
+import { LibrarySelectionBar } from './selection-bar';
+import { SelectionDeleteDialog } from './selection-delete-dialog';
 import { buildSearchResults, type DocumentSearchResult } from './library-search';
 import { UploadDialog } from './upload-dialog';
 import { LibraryStore } from './library.store';
@@ -51,6 +55,9 @@ type DialogState =
   | { kind: 'move-folder'; folder: FolderRecord }
   | { kind: 'delete-folder'; folder: FolderRecord }
   | { kind: 'reanalyze' }
+  | { kind: 'reanalyze-selected' }
+  | { kind: 'move-selected'; documents: readonly DocumentRecord[] }
+  | { kind: 'delete-selected'; documents: readonly DocumentRecord[] }
   | null;
 
 /**
@@ -82,10 +89,12 @@ type DialogState =
     FolderDeleteDialog,
     ReminderDialog,
     SearchResults,
+    LibrarySelectionBar,
+    SelectionDeleteDialog,
     MenuViewport,
   ],
   host: {
-    '(document:keydown.escape)': 'closeAddMenu(); closeMoreMenu()',
+    '(document:keydown.escape)': 'onEscape()',
     '(document:keydown)': 'onGlobalKeydown($event)',
     '[class.reading]': 'openDocument.docId() !== null',
     // Desktop: the card makes room for the floating insights lane beside it.
@@ -125,6 +134,41 @@ export class Library {
   protected readonly outdatedCount = computed(() =>
     this.batchBusy() ? 0 : (this.batchCandidates()?.outdated.length ?? 0),
   );
+
+  /**
+   * Library selection (issue #193): explicit, transient, Document-only
+   * membership drawn from the ready Documents visible in the current grid.
+   * The set never persists through navigation, search, or reload.
+   */
+  protected readonly selecting = signal(false);
+  protected readonly picked = signal<ReadonlySet<string>>(new Set());
+
+  /** The selectable pool: ready Documents visible directly in this grid. */
+  protected readonly selectableDocuments = computed(() =>
+    (this.store.visible() ?? []).filter((doc) => doc.status === 'ready'),
+  );
+
+  /** Picked members in current-grid order; live pruning keeps this aligned. */
+  protected readonly selectedDocuments = computed(() =>
+    this.selectableDocuments().filter((doc) => this.picked().has(doc.id)),
+  );
+  protected readonly documentCountLabel = documentCountLabel;
+
+  /** Visible Re-analyze-eligible Outdated Extractions — the helper's replacement set. */
+  protected readonly visibleOutdated = computed(() => {
+    const visible = new Set(this.selectableDocuments().map((doc) => doc.id));
+    return (this.batchCandidates()?.outdated ?? []).filter((doc) => visible.has(doc.id));
+  });
+
+  /**
+   * The live eligible/excluded split for the confirmation. Although
+   * `selectionEligibility` returns a plain object, it reads signals; inside
+   * this computed those reads stay reactive and are recomputed on confirmation.
+   */
+  protected readonly selectedSplit = computed(() => {
+    if (!this.selecting()) return null;
+    return this.batch.selectionEligibility(this.selectedDocuments().map((doc) => doc.id));
+  });
 
   /** The Folder attention overview (issue #120): Action Items under the browsed Folder, deep. */
   protected readonly attention = computed(() =>
@@ -241,6 +285,23 @@ export class Library {
       this.openDocument.docId();
       this.searchOpen.set(false);
     });
+    // Navigation, opening a Document, or a URL query change leaves selection
+    // mode and drops the transient pick (issue #193). Typing exits earlier in
+    // `onSearchInput`; this covers deep links and browser navigation too.
+    effect(() => {
+      this.openDocument.folderId();
+      this.openDocument.docId();
+      this.openDocument.query();
+      this.exitSelection();
+    });
+    // Live library updates prune members that leave the current grid or cease
+    // to be ready. Nothing is ever added silently.
+    effect(() => {
+      const pool = new Set(this.selectableDocuments().map((doc) => doc.id));
+      const picked = this.picked();
+      if ([...picked].every((id) => pool.has(id))) return;
+      this.picked.set(new Set([...picked].filter((id) => pool.has(id))));
+    });
     // The /doc/<id> deep link (issue #122) resolves here where the Document
     // feed lives: the cited page rides PageFocus into the reader once the
     // PDF loads, and the URL rewrites to the canonical Folder form.
@@ -290,6 +351,7 @@ export class Library {
 
   /** Debounced — a `?q=` rewrite per keystroke would spam the router. */
   protected onSearchInput(event: Event): void {
+    if (this.selecting()) this.exitSelection();
     const value = (event.target as HTMLInputElement).value;
     clearTimeout(this.searchTimer);
     this.searchTimer = setTimeout(() => this.openDocument.search(value), SEARCH_DEBOUNCE_MS);
@@ -380,6 +442,138 @@ export class Library {
     this.batch.start(this.openDocument.folderId(), criterion);
   }
 
+  /** ⋯ → Select documents; a tile's ⋯ → Select pre-picks that Document. */
+  protected enterSelection(doc?: DocumentRecord): void {
+    if (this.selecting() || this.searching()) return;
+    this.moreMenuOpen.set(false);
+    this.selecting.set(true);
+    const prePick =
+      doc && this.selectableDocuments().some((candidate) => candidate.id === doc.id)
+        ? new Set([doc.id])
+        : new Set<string>();
+    this.picked.set(prePick);
+  }
+
+  protected toggleSelection(doc: DocumentRecord): void {
+    if (!this.selecting() || doc.status !== 'ready') return;
+    const next = new Set(this.picked());
+    if (!next.delete(doc.id)) next.add(doc.id);
+    this.picked.set(next);
+  }
+
+  protected removeSelection(documentId: string): void {
+    const next = new Set(this.picked());
+    next.delete(documentId);
+    this.picked.set(next);
+  }
+
+  /** Helpers replace the pick rather than unioning into it (issue #193). */
+  protected selectAllInView(): void {
+    this.picked.set(new Set(this.selectableDocuments().map((doc) => doc.id)));
+  }
+
+  protected selectOutdatedInView(): void {
+    this.picked.set(new Set(this.visibleOutdated().map((doc) => doc.id)));
+  }
+
+  protected clearSelection(): void {
+    this.picked.set(new Set());
+  }
+
+  /** The Cancel affordance leaves the mode and drops the transient pick. */
+  protected cancelSelection(): void {
+    this.exitSelection();
+  }
+
+  /**
+   * Every exit path funnels here. Navigation/search effects call it too, so
+   * the dialog read stays untracked — otherwise opening the confirmation
+   * would immediately re-run the navigation effect and close itself.
+   */
+  private exitSelection(): void {
+    this.selecting.set(false);
+    this.picked.set(new Set());
+    const dialog = untracked(() => this.dialog());
+    if (
+      dialog?.kind === 'reanalyze-selected' ||
+      dialog?.kind === 'move-selected' ||
+      dialog?.kind === 'delete-selected'
+    ) {
+      this.dialog.set(null);
+    }
+  }
+
+  /** Escape exits selection mode, except while a modal is interpreting it as Cancel. */
+  protected onEscape(): void {
+    this.closeAddMenu();
+    this.closeMoreMenu();
+    if (this.dialog() !== null || this.reminders.draft() !== null || modalSurfaceOpen()) return;
+    if (this.selecting()) this.exitSelection();
+  }
+
+  /** The selection pill/sheet's Re-analyze action opens the confirmation. */
+  protected openSelectedReanalyze(): void {
+    if (
+      this.selectedDocuments().length === 0 ||
+      this.batchBusy() ||
+      this.batchCandidates() === null
+    ) {
+      return;
+    }
+    this.dialog.set({ kind: 'reanalyze-selected' });
+  }
+
+  /**
+   * Accepted starts exit the mode; a refused start only closes the dialog and
+   * leaves the hand-picked set intact for another attempt (issue #193).
+   */
+  protected startSelectedBatch(): void {
+    const documentIds = this.selectedDocuments().map((doc) => doc.id);
+    const started = this.batch.startSelected(documentIds);
+    this.dialog.set(null);
+    if (started) this.exitSelection();
+  }
+
+  /** The selection pill/sheet's Move action opens the shared Folder picker. */
+  protected openSelectedMove(): void {
+    const documents = [...this.selectedDocuments()];
+    if (documents.length === 0) return;
+    this.dialog.set({ kind: 'move-selected', documents });
+  }
+
+  /** The selection pill/sheet's Delete action opens the collective confirmation. */
+  protected openSelectedDelete(): void {
+    const documents = [...this.selectedDocuments()];
+    if (documents.length === 0) return;
+    this.dialog.set({ kind: 'delete-selected', documents });
+  }
+
+  /**
+   * The picker is Move's only confirmation. Committing exits selection mode
+   * immediately; the store's best-effort operation reports one aggregate
+   * outcome when the writes settle. Picking the current Folder is disabled in
+   * the picker and remains a no-op here if a stale commit slips through.
+   */
+  protected moveSelected(targetFolderId: string | null): void {
+    const state = this.dialog();
+    if (state?.kind !== 'move-selected') return;
+    if (targetFolderId === this.openDocument.folderId()) return;
+    const documentIds = state.documents.map((doc) => doc.id);
+    this.dialog.set(null);
+    this.exitSelection();
+    void this.store.moveDocuments(documentIds, targetFolderId);
+  }
+
+  /** Accepted collective Delete exits selection mode and runs best-effort. */
+  protected deleteSelected(): void {
+    const state = this.dialog();
+    if (state?.kind !== 'delete-selected') return;
+    const documentIds = state.documents.map((doc) => doc.id);
+    this.dialog.set(null);
+    this.exitSelection();
+    void this.store.deleteDocuments(documentIds);
+  }
+
   protected openUpload(): void {
     this.dialog.set({ kind: 'upload' });
   }
@@ -413,9 +607,9 @@ export class Library {
     );
   }
 
-  /** A mark-done check or a Done row's un-mark (issue #144) — the flow owns the write and the toast. */
-  protected toggleDone(item: AttentionItem, done: boolean): void {
-    void this.flow.setActionItemDone(item.documentId, item.id, done);
+  /** A row's aggregate or expanded per-Occurrence Done action (issues #144/#191) — the flow owns the write and the toast. */
+  protected toggleDone(item: AttentionItem, done: boolean, occurrenceDueDate?: string): void {
+    void this.flow.setActionItemDone(item.documentId, item.id, done, occurrenceDueDate);
   }
 
   protected openFolder(folderId: string | null): void {
@@ -442,6 +636,9 @@ export class Library {
 
   protected onTileAction(doc: DocumentRecord, action: TileAction): void {
     switch (action) {
+      case 'select':
+        this.enterSelection(doc);
+        break;
       case 'cancel-upload':
         this.store.cancelUpload(doc.id);
         break;
@@ -481,13 +678,13 @@ export class Library {
   protected onGridDrop(event: DragEvent): void {
     event.preventDefault();
     this.dropHover.set(false);
-    if (!event.dataTransfer?.files.length) return;
+    if (this.selecting() || !event.dataTransfer?.files.length) return;
     this.store.uploadFiles(event.dataTransfer?.files ?? []);
   }
 
   protected onGridDragOver(event: DragEvent): void {
-    // In-app item drags (Folder/Document tiles) aren't uploads.
-    if (isItemDrag(event)) return;
+    // Selection mode suspends drop-to-upload; in-app item drags aren't uploads.
+    if (this.selecting() || isItemDrag(event)) return;
     event.preventDefault();
     this.dropHover.set(true);
   }

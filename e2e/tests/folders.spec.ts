@@ -24,7 +24,9 @@ test('Folders can be created, nested and moved', async () => {
   await createFolder(page(), destination);
 
   await tile(page(), parent).click();
-  await expect(page().getByRole('heading', { level: 1, name: parent })).toBeVisible();
+  // Desktop hides the toolbar Folder title; the sidebar selection carries location (issue #193).
+  await expect(page().getByRole('heading', { level: 1, name: parent })).toBeHidden();
+  await expect(page().locator('.tree-row.is-selected')).toContainText(parent);
   await createFolder(page(), child);
 
   await tileAction(page(), child, 'Move to…');
@@ -66,7 +68,8 @@ test('deleting a Folder removes everything inside it', async () => {
 
   // Gone after a reload too — the teardown reached the database, not just the view.
   await page().reload();
-  await expect(page().getByRole('heading', { level: 1, name: 'Documents' })).toBeVisible();
+  await expect(page().getByRole('heading', { level: 1, name: 'Documents' })).toBeHidden();
+  await expect(page().locator('.tree-row.is-selected')).toContainText('Documents');
   await expect(page().getByRole('treeitem', { name: 'Verträge' })).toBeVisible();
   await expect(page().getByRole('treeitem', { name: outer })).toBeHidden();
 });

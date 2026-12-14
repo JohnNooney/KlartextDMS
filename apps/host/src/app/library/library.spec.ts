@@ -5,7 +5,13 @@ import type { ComponentFixture } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { DocumentRecord, DocumentStatus } from '../data/document';
 import type { FolderRecord } from '../data/folder';
-import { BatchReanalysis, type BatchCandidates, type BatchProgress } from '../bus/batch-reanalysis';
+import { buildFolderTree, type FolderTree } from '../data/folder-tree';
+import {
+  BatchReanalysis,
+  type BatchCandidates,
+  type BatchProgress,
+  type BatchSelectionEligibility,
+} from '../bus/batch-reanalysis';
 import { ExtractionFlow } from '../bus/extraction-flow';
 import { DOCUMENT_REPOSITORY } from '../data/providers';
 import { OpenDocument } from '../open-document';
@@ -51,7 +57,7 @@ class FakeStore {
   readonly deepDocumentCount = signal(0);
   readonly visibleFolders = signal<never[]>([]);
   readonly failedFolderDeletes = signal<ReadonlySet<string>>(new Set());
-  readonly tree = signal({ folders: [], documents: [] });
+  readonly tree = signal<FolderTree>({ folders: [], documents: [] });
   folderNode = vi.fn(() => undefined);
   nameTaken = vi.fn(() => false);
   moveBlockedIds = vi.fn(() => new Set<string>());
@@ -80,8 +86,10 @@ class FakeStore {
   removeFailed = vi.fn(async () => {});
   rename = vi.fn(async () => {});
   move = vi.fn(async () => {});
+  moveDocuments = vi.fn(async () => ({ succeeded: [], failed: [], total: 0 }));
   download = vi.fn(async () => {});
   confirmDelete = vi.fn(async () => {});
+  deleteDocuments = vi.fn(async () => ({ succeeded: [], failed: [], total: 0 }));
   retryDelete = vi.fn(async () => {});
   open = vi.fn();
   openAt = vi.fn();
@@ -124,14 +132,21 @@ class FakeBatch {
   readonly finishing = signal(false);
   readonly scoped = signal<BatchCandidates | null>({ outdated: [], failed: [], all: [] });
   candidates = vi.fn((_scope: string | null) => this.scoped);
+  selectionEligibility = vi.fn(
+    (documentIds: readonly string[]): BatchSelectionEligibility => ({
+      eligible: documentIds.map((id) => record('ready', { id, title: id })),
+      excluded: [],
+    }),
+  );
   start = vi.fn(() => true);
+  startSelected = vi.fn(() => true);
   cancel = vi.fn();
 }
 
 async function setup() {
   const store = new FakeStore();
   const openDocument = new FakeOpenDocument();
-  const flow = { retryRequested: vi.fn(() => true) };
+  const flow = { retryRequested: vi.fn(() => true), setActionItemDone: vi.fn(async () => {}) };
   const reminders = { draft: signal(null), open: vi.fn(), close: vi.fn() };
   const batch = new FakeBatch();
   Object.assign(URL, {
@@ -669,6 +684,499 @@ describe('Library', () => {
     });
   });
 
+  // Issue #193: explicit Library selection mode and hand-picked Batch re-analysis.
+  describe('Library selection mode', () => {
+    const docs3 = () => [
+      record('ready', { id: 'd-a', title: 'Alpha' }),
+      record('ready', { id: 'd-b', title: 'Beta' }),
+      record('ready', { id: 'd-c', title: 'Gamma' }),
+    ];
+
+    const treeWith = (...records: FolderRecord[]): FolderTree => buildFolderTree(records, []);
+
+    async function browsing(docs: DocumentRecord[]) {
+      const h = await setup();
+      h.store.documents.set(docs);
+      h.store.visible.set(docs);
+      h.store.deepDocumentCount.set(docs.length);
+      h.fixture.detectChanges();
+      return h;
+    }
+
+    function menuItem(h: Awaited<ReturnType<typeof setup>>, label: string): HTMLButtonElement {
+      return [...h.el.querySelectorAll<HTMLButtonElement>('.more-wrap [role="menuitem"]')].find((b) =>
+        b.textContent!.includes(label),
+      )!;
+    }
+
+    function enterFromToolbar(h: Awaited<ReturnType<typeof setup>>): void {
+      h.el.querySelector<HTMLButtonElement>('.btn-more')!.click();
+      h.fixture.detectChanges();
+      menuItem(h, 'Select documents').click();
+      h.fixture.detectChanges();
+    }
+
+    const tileAt = (h: Awaited<ReturnType<typeof setup>>, index: number) =>
+      h.el.querySelectorAll<HTMLElement>('app-document-tile')[index]!;
+    const pill = (h: Awaited<ReturnType<typeof setup>>) =>
+      h.el.querySelector<HTMLElement>('[data-testid="selection-pill"]');
+
+    function selectAll(h: Awaited<ReturnType<typeof setup>>): void {
+      [...pill(h)!.querySelectorAll<HTMLButtonElement>('.selection-helpers button')]
+        .find((b) => b.textContent!.includes('Select all in this view'))!
+        .click();
+      h.fixture.detectChanges();
+    }
+
+    function pillAction(h: Awaited<ReturnType<typeof setup>>, label: string): HTMLButtonElement {
+      return [...pill(h)!.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent!.trim() === label,
+      )!;
+    }
+
+    it('⋯ → Select documents enters the mode; tile clicks toggle instead of opening and ⋯/drag are suspended', async () => {
+      const h = await browsing(docs3());
+      enterFromToolbar(h);
+
+      expect(pill(h)?.textContent).toContain('0 selected');
+      const tile = tileAt(h, 0);
+      expect(tile.getAttribute('draggable')).toBeNull();
+      expect(tile.querySelector('.tile-more')).toBeNull();
+      expect(tile.querySelector('.tile-select')).toBeTruthy();
+
+      tile.click();
+      h.fixture.detectChanges();
+      expect(h.store.open).not.toHaveBeenCalled();
+      expect(pill(h)?.textContent).toContain('1 selected');
+      expect(tile.getAttribute('aria-pressed')).toBe('true');
+
+      tile.click();
+      h.fixture.detectChanges();
+      expect(pill(h)?.textContent).toContain('0 selected');
+      expect(tile.getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('selection mode suspends drop-to-upload on the grid', async () => {
+      const h = await browsing(docs3());
+      enterFromToolbar(h);
+      const file = new File([new Uint8Array(4)], 'a.pdf', { type: 'application/pdf' });
+      dropFiles(h.el.querySelector('.library-drop')!, [file]);
+      expect(h.store.uploadFiles).not.toHaveBeenCalled();
+    });
+
+    it('the toolbar entry is disabled with no selectable current-grid Documents or active search results', async () => {
+      const h = await browsing([]);
+      h.el.querySelector<HTMLButtonElement>('.btn-more')!.click();
+      h.fixture.detectChanges();
+      expect(menuItem(h, 'Select documents').disabled).toBe(true);
+
+      h.store.visible.set(docs3());
+      h.openDocument.query.set('alp');
+      h.fixture.detectChanges();
+      expect(menuItem(h, 'Select documents').disabled).toBe(true);
+    });
+
+    it('a Document tile ⋯ → Select enters the mode with that Document pre-picked', async () => {
+      const h = await browsing(docs3());
+      const tile = tileAt(h, 1);
+      tileAction(h.fixture, tile, 'Select');
+
+      expect(pill(h)?.textContent).toContain('1 selected');
+      expect(tile.getAttribute('aria-pressed')).toBe('true');
+      expect(tile.textContent).toContain('Beta');
+    });
+
+    it('Cancel exits and clears; the next tile click opens the Document again', async () => {
+      const h = await browsing(docs3());
+      enterFromToolbar(h);
+      tileAt(h, 0).click();
+      h.fixture.detectChanges();
+
+      pill(h)!.querySelector<HTMLButtonElement>('.selection-cancel')!.click();
+      h.fixture.detectChanges();
+
+      expect(pill(h)).toBeNull();
+      tileAt(h, 0).click();
+      expect(h.store.open).toHaveBeenCalledWith('d-a');
+    });
+
+    it('Escape exits the mode', async () => {
+      const h = await browsing(docs3());
+      enterFromToolbar(h);
+      expect(pill(h)).toBeTruthy();
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      h.fixture.detectChanges();
+      expect(pill(h)).toBeNull();
+    });
+
+    it('Folder navigation exits and clears the transient pick', async () => {
+      const h = await browsing(docs3());
+      enterFromToolbar(h);
+      tileAt(h, 0).click();
+      h.fixture.detectChanges();
+      expect(pill(h)?.textContent).toContain('1 selected');
+
+      h.openDocument.folderId.set('folder-1');
+      h.fixture.detectChanges();
+      expect(pill(h)).toBeNull();
+    });
+
+    it('opening a Document exits and clears the transient pick', async () => {
+      const h = await browsing(docs3());
+      enterFromToolbar(h);
+      tileAt(h, 0).click();
+      h.fixture.detectChanges();
+
+      h.openDocument.docId.set('d-a');
+      h.fixture.detectChanges();
+      expect(pill(h)).toBeNull();
+    });
+
+    it('typing a search exits and clears the transient pick', async () => {
+      const h = await browsing(docs3());
+      enterFromToolbar(h);
+      tileAt(h, 0).click();
+      h.fixture.detectChanges();
+
+      const input = h.el.querySelector<HTMLInputElement>('.search-input')!;
+      input.value = 'alp';
+      input.dispatchEvent(new Event('input'));
+      h.fixture.detectChanges();
+      expect(pill(h)).toBeNull();
+    });
+
+    it('live updates prune disappeared or non-ready members and never add them back silently', async () => {
+      const docs = docs3();
+      const h = await browsing(docs);
+      enterFromToolbar(h);
+      tileAt(h, 0).click();
+      h.fixture.detectChanges();
+      expect(pill(h)?.textContent).toContain('1 selected');
+
+      h.store.visible.set([{ ...docs[0]!, status: 'uploading' }, docs[1]!, docs[2]!]);
+      h.fixture.detectChanges();
+      expect(pill(h)?.textContent).toContain('0 selected');
+
+      h.store.visible.set(docs);
+      h.fixture.detectChanges();
+      expect(pill(h)?.textContent).toContain('0 selected');
+    });
+
+    it('Select all in this view joins only ready Documents, never uploading or failed tiles', async () => {
+      const docs = [
+        ...docs3(),
+        record('uploading', { id: 'd-uploading', title: 'Uploading' }),
+        record('failed', { id: 'd-failed', title: 'Failed' }),
+      ];
+      const h = await browsing(docs);
+      enterFromToolbar(h);
+      [...pill(h)!.querySelectorAll<HTMLButtonElement>('.selection-helpers button')]
+        .find((b) => b.textContent!.includes('Select all in this view'))!
+        .click();
+      h.fixture.detectChanges();
+
+      expect(pill(h)?.textContent).toContain('3 selected');
+      expect(tileAt(h, 3).getAttribute('aria-pressed')).toBeNull();
+      expect(tileAt(h, 4).getAttribute('aria-pressed')).toBeNull();
+    });
+
+    it('Select all in this view and Select outdated replace the pick', async () => {
+      const docs = docs3();
+      const h = await browsing(docs);
+      h.batch.scoped.set({ outdated: [docs[1]!, docs[2]!], failed: [], all: docs });
+      h.fixture.detectChanges();
+      enterFromToolbar(h);
+
+      tileAt(h, 0).click();
+      h.fixture.detectChanges();
+      expect(pill(h)?.textContent).toContain('1 selected');
+
+      const helpers = [...pill(h)!.querySelectorAll<HTMLButtonElement>('.selection-helpers button')];
+      helpers.find((b) => b.textContent!.includes('Select all in this view'))!.click();
+      h.fixture.detectChanges();
+      expect(pill(h)?.textContent).toContain('3 selected');
+
+      [...pill(h)!.querySelectorAll<HTMLButtonElement>('.selection-helpers button')]
+        .find((b) => b.textContent!.includes('Select outdated'))!
+        .click();
+      h.fixture.detectChanges();
+      expect(pill(h)?.textContent).toContain('2 selected');
+      expect(tileAt(h, 0).getAttribute('aria-pressed')).toBe('false');
+      expect(tileAt(h, 1).getAttribute('aria-pressed')).toBe('true');
+      expect(tileAt(h, 2).getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('empty or unavailable helpers are disabled', async () => {
+      const docs = docs3();
+      const h = await browsing(docs);
+      h.batch.scoped.set({ outdated: [], failed: [], all: docs });
+      h.fixture.detectChanges();
+      enterFromToolbar(h);
+
+      const helpers = () => [...pill(h)!.querySelectorAll<HTMLButtonElement>('.selection-helpers button')];
+      expect(helpers().find((b) => b.textContent!.includes('Select all in this view'))!.disabled).toBe(false);
+      expect(helpers().find((b) => b.textContent!.includes('Select outdated'))!.disabled).toBe(true);
+
+      h.store.visible.set([]);
+      h.fixture.detectChanges();
+      expect(helpers().find((b) => b.textContent!.includes('Select all in this view'))!.disabled).toBe(true);
+    });
+
+    it('the desktop count opens the picked-set popover with per-item remove and Clear', async () => {
+      const h = await browsing(docs3());
+      enterFromToolbar(h);
+      [...pill(h)!.querySelectorAll<HTMLButtonElement>('.selection-helpers button')]
+        .find((b) => b.textContent!.includes('Select all in this view'))!
+        .click();
+      h.fixture.detectChanges();
+
+      pill(h)!.querySelector<HTMLButtonElement>('.selection-count')!.click();
+      h.fixture.detectChanges();
+      const popover = h.el.querySelector<HTMLElement>('[data-testid="selection-popover"]')!;
+      expect(popover).toBeTruthy();
+      expect(popover.querySelectorAll('li')).toHaveLength(3);
+
+      popover.querySelector<HTMLButtonElement>('[aria-label="Remove Alpha"]')!.click();
+      h.fixture.detectChanges();
+      expect(pill(h)?.textContent).toContain('2 selected');
+      expect(h.el.querySelector('[aria-label="Remove Alpha"]')).toBeNull();
+
+      [...h.el.querySelectorAll<HTMLButtonElement>('[data-testid="selection-popover"] button')]
+        .find((b) => b.textContent!.trim() === 'Clear')!
+        .click();
+      h.fixture.detectChanges();
+      expect(pill(h)?.textContent).toContain('0 selected');
+    });
+
+    it('the phone chip expands into a sheet carrying the helpers and Re-analyze action', async () => {
+      const h = await browsing(docs3());
+      enterFromToolbar(h);
+      tileAt(h, 0).click();
+      h.fixture.detectChanges();
+
+      const chip = h.el.querySelector<HTMLElement>('[data-testid="selection-chip"]')!;
+      expect(chip.textContent).toContain('1 selected');
+      expect(chip.textContent).toContain('Cancel');
+      expect(chip.querySelector('.selection-chip-chev')).toBeTruthy();
+      chip.querySelector<HTMLButtonElement>('.selection-chip-count')!.click();
+      h.fixture.detectChanges();
+
+      const sheet = h.el.querySelector<HTMLElement>('[data-testid="selection-sheet"]')!;
+      expect(sheet.textContent).toContain('Select all in this view');
+      expect(sheet.textContent).toContain('Select outdated');
+      const actions = [...sheet.querySelectorAll<HTMLButtonElement>('.selection-sheet-foot .btn')].map(
+        (button) => button.textContent!.trim(),
+      );
+      expect(actions).toEqual(['Move', 'Delete', 'Re-analyze']);
+    });
+
+    it('selection Move labels the shared Folder picker for N Documents and disables the current root', async () => {
+      const h = await browsing(docs3());
+      h.store.tree.set(treeWith(folder('f-target', 'Target', null)));
+      h.fixture.detectChanges();
+      enterFromToolbar(h);
+      selectAll(h);
+
+      pillAction(h, 'Move').click();
+      h.fixture.detectChanges();
+
+      const dialog = h.el.querySelector<HTMLElement>('app-move-dialog')!;
+      expect(dialog.querySelector('h2')?.textContent).toContain('Move “3 documents”');
+      const root = [...dialog.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((row) =>
+        row.textContent!.includes('Documents'),
+      )!;
+      expect(root.disabled).toBe(true);
+      const commit = dialog.querySelector<HTMLButtonElement>('.dialog-foot .btn-primary')!;
+      expect(commit.textContent).toContain('Move 3 documents');
+      expect(commit.disabled).toBe(true);
+    });
+
+    it('selection Move disables the current Folder, then accepted moves exit the mode', async () => {
+      const h = await browsing(docs3());
+      h.openDocument.folderId.set('f-current');
+      h.store.tree.set(
+        treeWith(
+          folder('f-current', 'Current', null),
+          folder('f-child', 'Child', 'f-current'),
+          folder('f-target', 'Target', null),
+        ),
+      );
+      h.fixture.detectChanges();
+      enterFromToolbar(h);
+      selectAll(h);
+      pillAction(h, 'Move').click();
+      h.fixture.detectChanges();
+
+      const dialog = h.el.querySelector<HTMLElement>('app-move-dialog')!;
+      const rows = [...dialog.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+      const current = rows.find((row) => row.textContent!.includes('Current'))!;
+      const child = rows.find((row) => row.textContent!.includes('Child'))!;
+      const target = rows.find((row) => row.textContent!.includes('Target'))!;
+      const commit = () => dialog.querySelector<HTMLButtonElement>('.dialog-foot .btn-primary')!;
+      expect(current.disabled).toBe(true);
+      // Only the current Folder itself is unavailable — its descendants are valid Document destinations.
+      expect(child.disabled).toBe(false);
+      expect(target.disabled).toBe(false);
+      expect(commit().disabled).toBe(true);
+
+      target.click();
+      h.fixture.detectChanges();
+      expect(commit().disabled).toBe(false);
+      commit().click();
+      h.fixture.detectChanges();
+
+      expect(h.store.moveDocuments).toHaveBeenCalledWith(['d-a', 'd-b', 'd-c'], 'f-target');
+      expect(h.el.querySelector('app-move-dialog')).toBeNull();
+      expect(pill(h)).toBeNull();
+    });
+
+    it('the collective Delete confirmation shows count, expandable titles, permanent PDFs and Extractions, and one action', async () => {
+      const h = await browsing(docs3());
+      enterFromToolbar(h);
+      selectAll(h);
+      pillAction(h, 'Delete').click();
+      h.fixture.detectChanges();
+
+      const dialog = h.el.querySelector<HTMLElement>('app-selection-delete-dialog')!;
+      expect(dialog.querySelector('h2')?.textContent).toContain('Delete 3 documents');
+      expect(dialog.textContent).toContain(
+        'This permanently deletes the PDFs and Extractions of 3 documents.',
+      );
+      const list = dialog.querySelector<HTMLDetailsElement>('[data-testid="selection-delete-list"]')!;
+      expect(list.querySelector('summary')?.textContent).toContain('Show 3 document titles');
+      expect(list.open).toBe(false);
+      list.querySelector('summary')!.click();
+      h.fixture.detectChanges();
+      expect(list.open).toBe(true);
+      expect([...list.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+        'Alpha',
+        'Beta',
+        'Gamma',
+      ]);
+      expect(dialog.querySelector('input')).toBeNull();
+      expect(dialog.querySelector<HTMLButtonElement>('.btn-danger')?.textContent).toContain(
+        'Delete 3 documents',
+      );
+    });
+
+    it('cancelling selection Move or Delete preserves the pick', async () => {
+      const h = await browsing(docs3());
+      enterFromToolbar(h);
+      selectAll(h);
+
+      for (const action of ['Move', 'Delete']) {
+        pillAction(h, action).click();
+        h.fixture.detectChanges();
+        const selector = action === 'Move' ? 'app-move-dialog' : 'app-selection-delete-dialog';
+        expect(h.el.querySelector(selector)).toBeTruthy();
+        h.el.querySelector<HTMLButtonElement>(`${selector} .dialog-foot .btn-secondary`)!.click();
+        h.fixture.detectChanges();
+        expect(h.el.querySelector(selector)).toBeNull();
+        expect(pill(h)?.textContent).toContain('3 selected');
+      }
+    });
+
+    it('accepted selection Delete calls the collective store operation, exits, and clears', async () => {
+      const h = await browsing(docs3());
+      enterFromToolbar(h);
+      selectAll(h);
+      pillAction(h, 'Delete').click();
+      h.fixture.detectChanges();
+
+      h.el.querySelector<HTMLButtonElement>('app-selection-delete-dialog .btn-danger')!.click();
+      h.fixture.detectChanges();
+
+      expect(h.store.deleteDocuments).toHaveBeenCalledWith(['d-a', 'd-b', 'd-c']);
+      expect(h.el.querySelector('app-selection-delete-dialog')).toBeNull();
+      expect(pill(h)).toBeNull();
+    });
+
+    async function openSelectedDialog(h: Awaited<ReturnType<typeof setup>>, docs: DocumentRecord[]) {
+      h.batch.selectionEligibility.mockReturnValue({
+        eligible: [docs[0]!, docs[1]!],
+        excluded: [docs[2]!],
+      });
+      enterFromToolbar(h);
+      [...pill(h)!.querySelectorAll<HTMLButtonElement>('.selection-helpers button')]
+        .find((b) => b.textContent!.includes('Select all in this view'))!
+        .click();
+      h.fixture.detectChanges();
+      [...pill(h)!.querySelectorAll<HTMLButtonElement>('button')]
+        .find((b) => b.textContent!.trim() === 'Re-analyze')!
+        .click();
+      h.fixture.detectChanges();
+      return h.el.querySelector<HTMLElement>('app-batch-reanalysis-dialog')!;
+    }
+
+    it('the selection dialog omits criteria, discloses exclusions, and lists the eligible members', async () => {
+      const docs = docs3();
+      docs[0]!.actionItemStates = { item: { doneAt: '2026-01-01T00:00:00.000Z' } };
+      const h = await browsing(docs);
+      const dialog = await openSelectedDialog(h, docs);
+
+      expect(dialog.querySelector('.radios')).toBeNull();
+      expect(dialog.textContent).toContain('3 documents hand-picked in this view.');
+      expect(dialog.querySelector('[data-testid="batch-excluded"]')?.textContent).toContain(
+        "One selected document can't be re-analyzed",
+      );
+      expect(dialog.querySelector('[data-testid="batch-excluded-toggle"]')?.textContent).toContain(
+        'Show 1 excluded document',
+      );
+      expect(dialog.querySelector('[data-testid="batch-members-toggle"]')?.textContent).toContain('Show 2 documents');
+      expect(dialog.querySelector('[data-testid="batch-done-warning"]')).toBeTruthy();
+      expect(dialog.querySelector<HTMLButtonElement>('.btn-primary')!.textContent).toContain('Re-analyze 2 documents');
+    });
+
+    it('cancelling the selection dialog preserves the pick', async () => {
+      const docs = docs3();
+      const h = await browsing(docs);
+      const dialog = await openSelectedDialog(h, docs);
+      dialog.querySelector<HTMLButtonElement>('.dialog-foot .btn-secondary')!.click();
+      h.fixture.detectChanges();
+
+      expect(h.el.querySelector('app-batch-reanalysis-dialog')).toBeNull();
+      expect(pill(h)?.textContent).toContain('3 selected');
+    });
+
+    it('an accepted hand-picked start calls startSelected, exits, and clears', async () => {
+      const docs = docs3();
+      const h = await browsing(docs);
+      const dialog = await openSelectedDialog(h, docs);
+      dialog.querySelector<HTMLButtonElement>('.dialog-foot .btn-primary')!.click();
+      h.fixture.detectChanges();
+
+      expect(h.batch.startSelected).toHaveBeenCalledWith(['d-a', 'd-b', 'd-c']);
+      expect(h.el.querySelector('app-batch-reanalysis-dialog')).toBeNull();
+      expect(pill(h)).toBeNull();
+    });
+
+    it('a refused hand-picked start leaves the selection intact', async () => {
+      const docs = docs3();
+      const h = await browsing(docs);
+      h.batch.startSelected.mockReturnValue(false);
+      const dialog = await openSelectedDialog(h, docs);
+      dialog.querySelector<HTMLButtonElement>('.dialog-foot .btn-primary')!.click();
+      h.fixture.detectChanges();
+
+      expect(h.batch.startSelected).toHaveBeenCalled();
+      expect(h.el.querySelector('app-batch-reanalysis-dialog')).toBeNull();
+      expect(pill(h)?.textContent).toContain('3 selected');
+    });
+
+    it('folds in the toolbar/sidebar simplifications', async () => {
+      const h = await browsing(docs3());
+      expect(h.el.querySelector('.tree-new')).toBeNull();
+      const title = h.el.querySelector<HTMLElement>('.library-title')!;
+      expect(title).toBeTruthy();
+      const css = [...document.styleSheets]
+        .flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText))
+        .join('\n');
+      expect(css).toMatch(/@media[^{]*\(min-width:\s*769px\)[\s\S]*\.library-title[\s\S]*display:\s*none/);
+      expect(css).toMatch(/\.search(?:\[[^\]]+\])?\s*\{[^}]*flex:\s*1\s+1\s+0%/);
+    });
+  });
+
   // Issue #120: the Folder attention overview above the tile grid.
   describe('Folder attention overview', () => {
     const extractionFor = (
@@ -742,6 +1250,68 @@ describe('Library', () => {
       const deep = [...sheet.querySelectorAll('.sheet-row')].find((r) => r.textContent!.includes('Give notice in writing'))!;
       expect(deep.querySelector('.sheet-doc')!.textContent).toContain('Mietvertrag · Wohnung / Mietverträge');
       expect(deep.querySelector('.sheet-page')!.textContent).toBe('p. 3');
+    });
+
+    it('routes an expanded Occurrence Mark done through the serialized flow with its date', async () => {
+      const { fixture, store, flow, el } = await withAttention();
+      const doc = record('ready', {
+        id: 'd-month',
+        title: 'Tenancy',
+        folderId: null,
+        actionItemStates: {
+          'ai-month': {
+            trackingFrom: '2024-01-01',
+            scheduleFingerprint: 'RECURRING:MONTHLY:dayOfMonth=25',
+            doneOccurrences: {},
+          },
+        },
+      });
+      store.documents.set([doc]);
+      store.visible.set([doc]);
+      store.deepDocumentCount.set(1);
+      store.extractionsByDocId.set(
+        new Map([
+          [
+            'd-month',
+            extractionFor('d-month', [
+              {
+                id: 'ai-month',
+                text: 'Pay rent',
+                sourceQuote: 'Miete',
+                page: 2,
+                timing: {
+                  kind: 'RECURRING',
+                  cadence: 'MONTHLY',
+                  dayOfMonth: 25,
+                  scheduleLabel: 'Monthly by the 25th',
+                },
+              },
+            ]),
+          ],
+        ]),
+      );
+      fixture.detectChanges();
+
+      seeAll(el)!.click();
+      fixture.detectChanges();
+      const row = [...panel(el)!.querySelectorAll<HTMLElement>('li')].find((entry) =>
+        entry.textContent!.includes('Pay rent'),
+      )!;
+      row.querySelector<HTMLButtonElement>('.sheet-occurrences-toggle')!.click();
+      fixture.detectChanges();
+      const mark = [...row.querySelectorAll<HTMLButtonElement>('[data-occurrence-row] button')].find(
+        (button) => button.textContent!.trim().startsWith('Mark '),
+      )!;
+      expect(mark.textContent!.trim()).toBe('Mark 25 January 2024 done');
+      mark.click();
+      fixture.detectChanges();
+
+      expect(flow.setActionItemDone).toHaveBeenCalledWith(
+        'd-month',
+        'ai-month',
+        true,
+        '2024-01-25',
+      );
     });
 
     it('/ stays out of the search field while the sheet is open (issue #150)', async () => {

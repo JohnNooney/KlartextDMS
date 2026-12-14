@@ -268,6 +268,108 @@ describe('validateExtractionContent', () => {
 });
 
 /**
+ * Wire-schema root split on extractionStatus (#184): status conditionals are
+ * generation-time constraints, not only validator audits. `required` must sit
+ * inside each object variant because the SDK drops it from the `anyOf` node.
+ */
+describe('extractionResponseSchema root variants', () => {
+  type SchemaNode = {
+    type?: string;
+    enum?: string[];
+    properties?: Record<string, SchemaNode>;
+    required?: string[];
+    anyOf?: SchemaNode[];
+    items?: SchemaNode;
+    minItems?: number;
+    maxItems?: number;
+    nullable?: boolean;
+  };
+
+  const root = extractionResponseSchema as SchemaNode;
+  const variantForStatus = (status: string) =>
+    root.anyOf!.find((variant) => variant.properties?.extractionStatus?.enum?.includes(status))!;
+
+  it('is a two-variant root anyOf, with object type and required only inside variants', () => {
+    expect(root.anyOf).toHaveLength(2);
+    expect(root.type).toBeUndefined();
+    expect(root.properties).toBeUndefined();
+    expect(root.required).toBeUndefined();
+    for (const variant of root.anyOf!) {
+      expect(variant.type).toBe('object');
+      expect(variant.required).toBeDefined();
+    }
+  });
+
+  it('narrows COMPLETE to the full-extraction shape and omits statusExplanation', () => {
+    const complete = variantForStatus('COMPLETE');
+    expect(complete.properties!.extractionStatus.enum).toEqual(['COMPLETE']);
+    expect(complete.properties).not.toHaveProperty('statusExplanation');
+    expect(complete.required).not.toContain('statusExplanation');
+    expect(complete.properties!.actionItems).toMatchObject({
+      type: 'array',
+      minItems: 0,
+      maxItems: 6,
+    });
+    expect(complete.properties!.actionItems.items).toBeDefined();
+    expect(complete.properties!.keyTakeaways).toMatchObject({
+      type: 'array',
+      minItems: 0,
+      maxItems: 10,
+    });
+    expect(complete.properties!.keyTakeaways.items).toBeDefined();
+  });
+
+  it('narrows non-COMPLETE to a required explanation and collapsed empty lists', () => {
+    const nonComplete = variantForStatus('INSUFFICIENT_CONTENT');
+    expect(nonComplete.properties!.extractionStatus.enum).toEqual([
+      'INSUFFICIENT_CONTENT',
+      'UNSUPPORTED_DOCUMENT',
+    ]);
+    expect(nonComplete.properties!.statusExplanation).toEqual({ type: 'string' });
+    expect(nonComplete.required).toContain('statusExplanation');
+    for (const key of ['actionItems', 'keyTakeaways'] as const) {
+      expect(nonComplete.properties![key]).toEqual({
+        type: 'array',
+        minItems: 0,
+        maxItems: 0,
+      });
+      expect(nonComplete.properties![key]).not.toHaveProperty('items');
+    }
+  });
+
+  it('shares the other root fields and requires the contract fields in both variants', () => {
+    const commonRequired = [
+      'documentType',
+      'sourceLanguage',
+      'plainEnglishSummary',
+      'extractionStatus',
+      'actionItems',
+      'keyTakeaways',
+    ];
+    for (const variant of root.anyOf!) {
+      expect(variant.properties!.documentType.enum).toEqual([
+        'TENANCY_AGREEMENT',
+        'HEALTH_INSURANCE',
+        'EMPLOYMENT_CONTRACT',
+        'INTERNET_OR_PHONE',
+        'GOVERNMENT_LETTER',
+        'OTHER',
+      ]);
+      expect(variant.properties!.documentTypeLabel).toMatchObject({
+        type: 'string',
+        nullable: true,
+      });
+      expect(variant.properties!.sourceLanguage).toMatchObject({ type: 'string' });
+      expect(variant.properties!.plainEnglishSummary).toMatchObject({ type: 'string' });
+      const expectedRequired = variant.properties!.extractionStatus.enum!.includes('COMPLETE')
+        ? commonRequired
+        : [...commonRequired, 'statusExplanation'];
+      expect([...variant.required!].sort()).toEqual([...expectedRequired].sort());
+    }
+  });
+});
+
+/**
  * Wire↔contract parity (the October 2026 re-analysis failures): every
  * contract-required timing field must be required at generation time —
  * the schema is the enforcement, the validator the audit.
@@ -277,11 +379,20 @@ describe('extractionResponseSchema timing variants', () => {
     required?: string[];
     properties?: Record<string, { enum?: string[]; nullable?: boolean }>;
   };
+  type RootVariant = {
+    enum?: string[];
+    properties?: Record<string, unknown>;
+  };
+  const completeVariant = (
+    extractionResponseSchema.anyOf as Array<{ properties: Record<string, RootVariant> }>
+  ).find((variant) =>
+    (variant.properties.extractionStatus.enum as string[] | undefined)?.includes('COMPLETE'),
+  )!;
   const timing = (
-    extractionResponseSchema.properties!.actionItems.items as {
-      properties: { timing: { anyOf: TimingVariant[] } };
+    completeVariant.properties.actionItems as {
+      items: { properties: { timing: { anyOf: TimingVariant[] } } };
     }
-  ).properties.timing;
+  ).items.properties.timing;
 
   const variantFor = (kind: string) =>
     timing.anyOf.find((v) => v.properties?.kind?.enum?.[0] === kind)!;

@@ -4,6 +4,7 @@
   "sessionId": "sess_7f3a9c2e",
   "payload": {
     "actionItemId": "ai_3f9c2e7b1d4a58",
-    "done": true
+    "done": true,
+    "occurrenceDueDate": "2026-11-03"
   }
 }

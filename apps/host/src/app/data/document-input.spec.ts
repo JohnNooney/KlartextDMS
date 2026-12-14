@@ -20,12 +20,19 @@ describe('validateDocumentFile (issue #18 input boundary)', () => {
     }
   });
 
-  it('rejects PDFs over 10 MB with the same loud message', () => {
+  it('rejects PDFs over 10 MB with "File exceeds the 10 MB limit"', () => {
     expect(() => validateDocumentFile(pdfFile(MAX_DOCUMENT_BYTES + 1))).toThrow(
       InvalidDocumentFileError,
     );
     expect(() => validateDocumentFile(pdfFile(MAX_DOCUMENT_BYTES + 1))).toThrow(
-      'Only PDF files are supported',
+      'File exceeds the 10 MB limit',
     );
+  });
+
+  it('rejects a non-PDF oversized file by type, not size', () => {
+    const file = new File([new Uint8Array(MAX_DOCUMENT_BYTES + 1)], 'huge.png', {
+      type: 'image/png',
+    });
+    expect(() => validateDocumentFile(file)).toThrow('Only PDF files are supported');
   });
 });

@@ -16,7 +16,8 @@ const hostingPort = (
  *
  *   pnpm e2e   # = build:e2e, then firebase emulators:exec … "seed && pnpm test:e2e"
  *
- * The specs share one seeded emulator, so they run serially in one worker.
+ * Every spec file restores the seeded emulator before signing in (issue #180).
+ * That reset is global emulator state, so files still run serially in one worker.
  */
 export default defineConfig({
   testDir: './tests',

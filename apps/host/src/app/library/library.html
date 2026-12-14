@@ -12,7 +12,6 @@
       (folderOpened)="openFolder($event)"
       (documentOpened)="store.open($event)"
       (itemDropped)="onItemDropped($event.item, $event.targetId)"
-      (newFolder)="dialog.set({ kind: 'new-folder' })"
     />
   </aside>
   <div class="browse-main">
@@ -135,6 +134,16 @@
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></svg>
               <span>{{ batchBusy() ? 'Re-analyzing documents' : 'Re-analyze documents' }}</span>
             </button>
+            <button
+              type="button"
+              class="menu-item"
+              role="menuitem"
+              [disabled]="selecting() || searching() || selectableDocuments().length === 0"
+              (click)="enterSelection()"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m9 12.2 2.2 2.2L15.8 9"/></svg>
+              <span>Select documents</span>
+            </button>
           </div>
         }
       </span>
@@ -208,7 +217,7 @@
           [reading]="reading()"
           (itemOpened)="openAttentionItem($event)"
           (reminderRequested)="reminders.open($event.documentId, $event.id)"
-          (doneToggled)="toggleDone($event.item, $event.done)"
+          (doneToggled)="toggleDone($event.item, $event.done, $event.occurrenceDueDate)"
         />
       }
       <div class="grid">
@@ -217,6 +226,7 @@
             [folder]="folder"
             [documentCount]="store.folderNode(folder.id)?.deepDocumentCount ?? 0"
             [deleteFailed]="store.failedFolderDeletes().has(folder.id)"
+            [dragSuspended]="selecting()"
             (opened)="openFolder(folder.id)"
             (action)="onFolderAction(folder, $event)"
             (itemDropped)="onItemDropped($event, folder.id)"
@@ -230,12 +240,33 @@
             [deleteFailed]="store.failedDeletes().has(doc.id)"
             [extractionJob]="store.extractionJobs().get(doc.id) ?? null"
             [hasExtraction]="store.extractionsByDocId().has(doc.id)"
+            [offerSelect]="true"
+            [selectionMode]="selecting()"
+            [selected]="picked().has(doc.id)"
             (opened)="store.open(doc.id)"
+            (selectionToggled)="toggleSelection(doc)"
             (action)="onTileAction(doc, $event)"
             (dropped)="onTileDropped(doc, $event)"
           />
         }
       </div>
+    }
+
+    @if (selecting()) {
+      <app-library-selection-bar
+        [documents]="selectedDocuments()"
+        [canSelectAll]="selectableDocuments().length > 0"
+        [canSelectOutdated]="visibleOutdated().length > 0"
+        [busy]="batchBusy() || batchCandidates() === null"
+        (cancelled)="cancelSelection()"
+        (cleared)="clearSelection()"
+        (removeRequested)="removeSelection($event)"
+        (allSelected)="selectAllInView()"
+        (outdatedSelected)="selectOutdatedInView()"
+        (reanalyzeRequested)="openSelectedReanalyze()"
+        (moveRequested)="openSelectedMove()"
+        (deleteRequested)="openSelectedDelete()"
+      />
     }
   </div>
   </div>
@@ -313,6 +344,34 @@
           (closed)="closeDialog()"
         />
       }
+    }
+    @case ('reanalyze-selected') {
+      @if (selectedSplit(); as split) {
+        <app-batch-reanalysis-dialog
+          [selection]="split"
+          [selectionCount]="selectedDocuments().length"
+          (startedSelected)="startSelectedBatch()"
+          (closed)="closeDialog()"
+        />
+      }
+    }
+    @case ('move-selected') {
+      <app-move-dialog
+        [label]="documentCountLabel(dialog.documents.length)"
+        [actionLabel]="'Move ' + documentCountLabel(dialog.documents.length)"
+        [tree]="store.tree()"
+        [current]="openDocument.folderId()"
+        [disableCurrent]="true"
+        (moved)="moveSelected($event)"
+        (closed)="closeDialog()"
+      />
+    }
+    @case ('delete-selected') {
+      <app-selection-delete-dialog
+        [documents]="dialog.documents"
+        (confirmed)="deleteSelected()"
+        (closed)="closeDialog()"
+      />
     }
     @case ('delete-folder') {
       <app-folder-delete-dialog

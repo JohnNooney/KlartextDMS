@@ -1,4 +1,4 @@
-import { signal } from '@angular/core';
+import { computed, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { NEVER } from 'rxjs';
@@ -268,6 +268,177 @@ describe('BatchReanalysis — start (issue #158)', () => {
     store.extractionsLoaded.set(false);
     expect(batch.start(null, 'all')).toBe(false);
     expect(batch.progress()).toEqual({ running: false, done: 0, total: 0 });
+  });
+});
+
+// Issue #192, ADR 0015: a hand-picked Library selection is explicit-ID
+// membership over the same eligibility rules as the recursive criteria. The
+// service's read interface is what the confirmation UI splits eligible from
+// excluded members with — the Library never reimplements the predicate.
+describe('BatchReanalysis — Library selection eligibility (issue #192)', () => {
+  it('splits explicit ids into eligible and excluded members in caller order, once each', async () => {
+    const lib = library();
+    const current = await seedCurrent(lib);
+    const outdated = await seedOutdated(lib);
+    const failed = await seedFailed(lib);
+    const neverAnalyzed = await lib.repository.seed({ status: 'ready' });
+    const queued = await seedFailed(lib);
+    const running = await seedFailed(lib);
+    const uploading = await seedOutdated(lib, { status: 'uploading' });
+    const deleting = await seedOutdated(lib, { status: 'deleting' });
+    const { batch, store } = await setup(lib);
+    // The load sweep auto-enqueues a never-analyzed Document; clear that
+    // runtime state so this member exercises the no-Extraction/no-failure
+    // rule itself rather than the in-flight rule.
+    store.clearExtractionJob(neverAnalyzed.id);
+    store.setExtractionJob(queued.id, 'queued');
+    store.setExtractionJob(running.id, 'running');
+
+    const split = batch.selectionEligibility([
+      current.id,
+      outdated.id,
+      neverAnalyzed.id,
+      queued.id,
+      running.id,
+      uploading.id,
+      deleting.id,
+      failed.id,
+      current.id,
+    ]);
+
+    expect(split?.eligible.map((d) => d.id)).toEqual([current.id, outdated.id, failed.id]);
+    expect(split?.excluded.map((d) => d.id)).toEqual([
+      neverAnalyzed.id,
+      queued.id,
+      running.id,
+      uploading.id,
+      deleting.id,
+    ]);
+  });
+
+  it('matches the criteria membership exactly over the same library', async () => {
+    const lib = library();
+    const docs = [
+      await seedOutdated(lib),
+      await seedCurrent(lib),
+      await seedFailed(lib),
+      await seedOutdated(lib, { status: 'uploading' }),
+      await seedOutdated(lib, { status: 'deleting' }),
+      await lib.repository.seed({ status: 'ready' }),
+    ];
+    const running = await seedFailed(lib);
+    docs.push(running);
+    const { batch, store } = await setup(lib);
+    store.setExtractionJob(running.id, 'running');
+
+    const explicit = batch.selectionEligibility(docs.map((d) => d.id));
+    const criteria = batch.candidates(null)();
+
+    expect(ids(explicit?.eligible)).toEqual(ids(criteria?.all));
+    expect(ids(explicit?.excluded)).toEqual(
+      ids(docs.filter((d) => !criteria?.all.some((candidateDoc) => candidateDoc.id === d.id))),
+    );
+  });
+
+  it('stays live when a caller reads it through a computed before confirmation', async () => {
+    const lib = library();
+    const doc = await seedOutdated(lib);
+    const { batch, store } = await setup(lib);
+    const split = computed(() => batch.selectionEligibility([doc.id]));
+    expect(split()?.eligible.map((d) => d.id)).toEqual([doc.id]);
+
+    store.setExtractionJob(doc.id, 'queued');
+
+    expect(split()?.eligible).toEqual([]);
+    expect(split()?.excluded.map((d) => d.id)).toEqual([doc.id]);
+  });
+
+  it('is honest about the index: null until every stored Extraction is read', async () => {
+    const lib = library();
+    const doc = await seedOutdated(lib);
+    const { batch, store } = await setup(lib);
+    store.extractionsLoaded.set(false);
+
+    expect(batch.selectionEligibility([doc.id])).toBeNull();
+  });
+});
+
+// Issue #192: startSelected accepts the caller's explicit order, filters it
+// through the shared rules, then uses the same queueing and batch lifecycle as
+// criteria membership.
+describe('BatchReanalysis — startSelected (issue #192)', () => {
+  it('enqueues the eligible subset once each, in the caller\'s order, at batch priority', async () => {
+    const lib = library();
+    const first = await seedOutdated(lib);
+    const second = await seedCurrent(lib);
+    const failed = await seedFailed(lib);
+    const neverAnalyzed = await lib.repository.seed({ status: 'ready' });
+    const running = await seedFailed(lib);
+    const { batch, bus, store } = await setup(lib);
+    store.clearExtractionJob(neverAnalyzed.id);
+    store.setExtractionJob(running.id, 'running');
+    bus.requestExtraction.mockClear();
+
+    expect(
+      batch.startSelected([
+        second.id,
+        first.id,
+        second.id,
+        failed.id,
+        neverAnalyzed.id,
+        running.id,
+      ]),
+    ).toBe(true);
+    await flush();
+
+    expect(enqueued(bus)).toEqual([
+      [second.id, 'batch'],
+      [first.id, 'batch'],
+      [failed.id, 'batch'],
+    ]);
+    expect(batch.progress()).toEqual({ running: true, done: 0, total: 3 });
+  });
+
+  it('refuses an empty explicit set or one with no eligible members', async () => {
+    const lib = library();
+    const neverAnalyzed = await lib.repository.seed({ status: 'ready' });
+    const uploading = await seedOutdated(lib, { status: 'uploading' });
+    const { batch, bus, store } = await setup(lib);
+    store.clearExtractionJob(neverAnalyzed.id);
+    bus.requestExtraction.mockClear();
+
+    expect(batch.startSelected([])).toBe(false);
+    expect(batch.startSelected([neverAnalyzed.id, uploading.id])).toBe(false);
+    await flush();
+
+    expect(bus.requestExtraction).not.toHaveBeenCalled();
+    expect(batch.progress()).toEqual({ running: false, done: 0, total: 0 });
+  });
+
+  it('refuses while the Extraction index is unloaded', async () => {
+    const lib = library();
+    const doc = await seedOutdated(lib);
+    const { batch, bus, store } = await setup(lib);
+    bus.requestExtraction.mockClear();
+    store.extractionsLoaded.set(false);
+
+    expect(batch.startSelected([doc.id])).toBe(false);
+    await flush();
+
+    expect(bus.requestExtraction).not.toHaveBeenCalled();
+  });
+
+  it('refuses while another batch is running', async () => {
+    const lib = library();
+    const first = await seedOutdated(lib);
+    const second = await seedOutdated(lib);
+    const { batch, bus } = await setup(lib);
+
+    expect(batch.startSelected([first.id])).toBe(true);
+    expect(batch.startSelected([second.id])).toBe(false);
+    await flush();
+
+    expect(enqueued(bus)).toEqual([[first.id, 'batch']]);
   });
 });
 

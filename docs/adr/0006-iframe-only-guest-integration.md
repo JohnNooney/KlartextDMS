@@ -15,4 +15,4 @@ The Host (Angular) and the Guest (Vue) are two separate applications on separate
 
 - Every cross-app capability is a Bus message; anything that can't cross `postMessage` (function calls, shared memory, DOM access) doesn't exist as far as the Guest is concerned.
 - PDF bytes cross the Bus as a transferred `ArrayBuffer`; the Guest never touches Storage or Firestore.
-- Preview channels create unpredictable Guest origins, so the Guest allows a `*.web.app` `frame-ancestors` wildcard and treats the Bus allow-list as the real security boundary (deployment topology, ADR 0004).
+- Preview channels create unpredictable Guest origins, so CI pre-creates each paired channel and generates an exact per-preview `frame-ancestors` policy; the Bus allow-list is a second origin boundary rather than the only one (deployment topology, ADR 0004, issue #72).
