@@ -141,11 +141,13 @@ const keyTakeawaysSchema: SchemaRequest = {
   },
 };
 
-const emptyListSchema: SchemaRequest = {
-  type: 'array',
+// Gemini rejects array schemas without an items grammar even when maxItems is
+// zero (#196), so the collapsed lists retain the full item grammar.
+const collapsedListSchema = (schema: SchemaRequest): SchemaRequest => ({
+  ...schema,
   minItems: 0,
   maxItems: 0,
-};
+});
 
 const sharedRequired = [
   'documentType',
@@ -157,8 +159,8 @@ const sharedRequired = [
 ];
 
 // A root anyOf is the only conditional mechanism the Gemini schema subset
-// supports. The cheap split is possible because the non-COMPLETE branch does
-// not repeat the timing grammar: both lists are constrained to empty arrays.
+// supports. The non-COMPLETE branch collapses both lists to empty arrays
+// rather than weakening the canonical ExtractionContent contract.
 // Per #175, `required` belongs inside each variant; the SDK drops it from an
 // anyOf node, and the variants therefore have no `type` on their parent.
 export const extractionResponseSchema: SchemaRequest = {
@@ -185,8 +187,8 @@ export const extractionResponseSchema: SchemaRequest = {
           enum: ['INSUFFICIENT_CONTENT', 'UNSUPPORTED_DOCUMENT'],
         },
         statusExplanation: { type: 'string' },
-        actionItems: emptyListSchema,
-        keyTakeaways: emptyListSchema,
+        actionItems: collapsedListSchema(actionItemsSchema),
+        keyTakeaways: collapsedListSchema(keyTakeawaysSchema),
       },
       required: [...sharedRequired, 'statusExplanation'],
     },

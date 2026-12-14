@@ -285,7 +285,7 @@ describe('extractionResponseSchema root variants', () => {
     nullable?: boolean;
   };
 
-  const root = extractionResponseSchema as SchemaNode;
+  const root = JSON.parse(JSON.stringify(extractionResponseSchema)) as SchemaNode;
   const variantForStatus = (status: string) =>
     root.anyOf!.find((variant) => variant.properties?.extractionStatus?.enum?.includes(status))!;
 
@@ -328,12 +328,12 @@ describe('extractionResponseSchema root variants', () => {
     expect(nonComplete.properties!.statusExplanation).toEqual({ type: 'string' });
     expect(nonComplete.required).toContain('statusExplanation');
     for (const key of ['actionItems', 'keyTakeaways'] as const) {
-      expect(nonComplete.properties![key]).toEqual({
+      expect(nonComplete.properties![key]).toMatchObject({
         type: 'array',
         minItems: 0,
         maxItems: 0,
       });
-      expect(nonComplete.properties![key]).not.toHaveProperty('items');
+      expect(nonComplete.properties![key].items).toBeDefined();
     }
   });
 
@@ -366,6 +366,20 @@ describe('extractionResponseSchema root variants', () => {
         : [...commonRequired, 'statusExplanation'];
       expect([...variant.required!].sort()).toEqual([...expectedRequired].sort());
     }
+  });
+
+  it('recursively gives every array node the items schema Gemini requires', () => {
+    const missingItems: string[] = [];
+    const visit = (node: SchemaNode, path: string) => {
+      if (node.type === 'array' && node.items === undefined) missingItems.push(path);
+      for (const [key, child] of Object.entries(node.properties ?? {})) {
+        visit(child, `${path}.properties.${key}`);
+      }
+      node.anyOf?.forEach((variant, index) => visit(variant, `${path}.anyOf[${index}]`));
+      if (node.items) visit(node.items, `${path}.items`);
+    };
+    visit(root, '(root)');
+    expect(missingItems).toEqual([]);
   });
 });
 
